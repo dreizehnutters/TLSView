@@ -1,0 +1,84 @@
+{
+  "name": "Mozilla Intermediate (v5.7)",
+  "version": "5.7",
+  "description": "Mozilla Server Side TLS Intermediate configuration (v5.7): General-purpose recommended baseline supporting TLS 1.2 and TLS 1.3 with AEAD cipher suites, Forward Secrecy (ECDHE/DHE), and modern curves.",
+  "protocols": {
+    "allowed": ["TLS1_2", "TLS1_3"],
+    "forbidden": ["SSLv2", "SSLv3", "TLS1", "TLS1_1"],
+    "requiredAny": ["TLS1_2", "TLS1_3"],
+    "forbiddenSeverity": {
+      "SSLv2": "CRITICAL",
+      "SSLv3": "HIGH",
+      "TLS1": "HIGH",
+      "TLS1_1": "HIGH"
+    },
+    "missingRequiredSeverity": "HIGH"
+  },
+  "ciphers": {
+    "allowed": [
+      "TLS_AES_128_GCM_SHA256",
+      "TLS_AES_256_GCM_SHA384",
+      "TLS_CHACHA20_POLY1305_SHA256",
+      "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256",
+      "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
+      "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384",
+      "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",
+      "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256",
+      "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256",
+      "TLS_DHE_RSA_WITH_AES_128_GCM_SHA256",
+      "TLS_DHE_RSA_WITH_AES_256_GCM_SHA384",
+      "TLS_DHE_RSA_WITH_CHACHA20_POLY1305_SHA256",
+      "ECDHE-ECDSA-AES128-GCM-SHA256",
+      "ECDHE-RSA-AES128-GCM-SHA256",
+      "ECDHE-ECDSA-AES256-GCM-SHA384",
+      "ECDHE-RSA-AES256-GCM-SHA384",
+      "ECDHE-ECDSA-CHACHA20-POLY1305",
+      "ECDHE-RSA-CHACHA20-POLY1305",
+      "DHE-RSA-AES128-GCM-SHA256",
+      "DHE-RSA-AES256-GCM-SHA384",
+      "DHE-RSA-CHACHA20-POLY1305"
+    ],
+    "forbiddenPatterns": [
+      "*NULL*",
+      "*EXPORT*",
+      "*DES*",
+      "*RC4*",
+      "*MD5*",
+      "*ANON*",
+      "*AECDH*",
+      "*ADH*",
+      "*CAMELLIA*",
+      "*SEED*",
+      "*IDEA*",
+      "*CBC*",
+      "*-SHA"
+    ],
+    "forbiddenCategories": {
+      "cipherlist_NULL": "CRITICAL",
+      "cipherlist_aNULL": "CRITICAL",
+      "cipherlist_EXPORT": "CRITICAL",
+      "cipherlist_LOW": "HIGH",
+      "cipherlist_3DES_IDEA": "HIGH",
+      "cipherlist_OBSOLETED": "MEDIUM",
+      "cipherlist_STRONG_NOFS": "MEDIUM"
+    },
+    "requireForwardSecrecy": true,
+    "nonCompliantSeverity": "MEDIUM"
+  },
+  "curves": {
+    "allowed": ["X25519", "prime256v1", "secp256r1", "P-256", "secp384r1", "P-384", "secp521r1", "P-521"],
+    "nonCompliantSeverity": "LOW"
+  },
+  "certificates": {
+    "minRsaBits": 2048,
+    "minEcBits": 256,
+    "minDsaBits": 2048,
+    "forbiddenSignatureAlgorithms": ["MD2", "MD4", "MD5", "SHA1", "SHA-1"],
+    "allowExpired": false,
+    "expiringWarningDays": 30,
+    "weakKeySeverity": "HIGH",
+    "weakSignatureSeverity": "HIGH",
+    "expiredSeverity": "CRITICAL",
+    "expiringSeverity": "MEDIUM"
+  }
+}

@@ -1,0 +1,64 @@
+{
+  "name": "Mozilla Modern (v5.7)",
+  "version": "5.7",
+  "description": "Mozilla Server Side TLS Modern configuration (v5.7): TLS 1.3 only with AEAD cipher suites (AES-GCM and ChaCha20-Poly1305), modern elliptic curves, and strong certificates (no legacy clients).",
+  "protocols": {
+    "allowed": ["TLS1_3"],
+    "forbidden": ["SSLv2", "SSLv3", "TLS1", "TLS1_1", "TLS1_2"],
+    "requiredAny": ["TLS1_3"],
+    "forbiddenSeverity": {
+      "SSLv2": "CRITICAL",
+      "SSLv3": "HIGH",
+      "TLS1": "HIGH",
+      "TLS1_1": "HIGH",
+      "TLS1_2": "MEDIUM"
+    },
+    "missingRequiredSeverity": "HIGH"
+  },
+  "ciphers": {
+    "allowed": [
+      "TLS_AES_128_GCM_SHA256",
+      "TLS_AES_256_GCM_SHA384",
+      "TLS_CHACHA20_POLY1305_SHA256"
+    ],
+    "forbiddenPatterns": [
+      "*NULL*",
+      "*EXPORT*",
+      "*DES*",
+      "*RC4*",
+      "*MD5*",
+      "*ANON*",
+      "*AECDH*",
+      "*ADH*",
+      "*CBC*",
+      "*-SHA"
+    ],
+    "forbiddenCategories": {
+      "cipherlist_NULL": "CRITICAL",
+      "cipherlist_aNULL": "CRITICAL",
+      "cipherlist_EXPORT": "CRITICAL",
+      "cipherlist_LOW": "HIGH",
+      "cipherlist_3DES_IDEA": "HIGH",
+      "cipherlist_OBSOLETED": "HIGH",
+      "cipherlist_STRONG_NOFS": "HIGH"
+    },
+    "requireForwardSecrecy": true,
+    "nonCompliantSeverity": "MEDIUM"
+  },
+  "curves": {
+    "allowed": ["X25519", "prime256v1", "secp256r1", "P-256", "secp384r1", "P-384"],
+    "nonCompliantSeverity": "LOW"
+  },
+  "certificates": {
+    "minRsaBits": 2048,
+    "minEcBits": 256,
+    "minDsaBits": 2048,
+    "forbiddenSignatureAlgorithms": ["MD2", "MD4", "MD5", "SHA1", "SHA-1"],
+    "allowExpired": false,
+    "expiringWarningDays": 30,
+    "weakKeySeverity": "HIGH",
+    "weakSignatureSeverity": "HIGH",
+    "expiredSeverity": "CRITICAL",
+    "expiringSeverity": "MEDIUM"
+  }
+}

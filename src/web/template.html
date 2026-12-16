@@ -83,15 +83,14 @@
           <button id="btn-clear-search" class="search-clear hidden" type="button" title="Clear search">&times;</button>
         </div>
 
-        <label class="noise-toggle" id="noise-toggle-wrap" title="Hides common internal-network false positives (internal CA trust, OCSP, HSTS, CAA, etc.) without deleting them">
-          <input id="noise-filter-toggle" type="checkbox" checked>
-          <span class="toggle-track"><span class="toggle-thumb"></span></span>
-          <span class="noise-label">
-            Internal Noise Filter: <strong id="noise-state-label">ON</strong>
-            <span id="noise-muted-badge" class="muted-pill">0 muted</span>
-          </span>
-        </label>
-        <button id="btn-noise-info" class="btn-micro-info" type="button" title="Show muted internal-network rules">?</button>
+        <div class="noise-preset-group" id="noise-preset-group" role="group" aria-label="Noise filter preset">
+          <span class="noise-group-title">Noise:</span>
+          <button type="button" class="preset-btn active" data-noise-preset="internal" title="Internal pentest preset: hides internal CA trust, OCSP, HSTS, CAA, and HTTP noise">Internal</button>
+          <button type="button" class="preset-btn" data-noise-preset="external" title="External pentest preset: keeps CA trust, HSTS, OCSP, and revocation visible; mutes low-signal HTTP/CAA noise">External</button>
+          <button type="button" class="preset-btn" data-noise-preset="off" title="Show all findings with no noise filtering">Off</button>
+          <span id="noise-muted-badge" class="muted-pill">0 muted</span>
+          <button id="btn-noise-info" class="btn-micro-info" type="button" title="Customize individual noise filter rules">&#9881;</button>
+        </div>
       </div>
 
       <nav class="view-tabs" role="tablist" aria-label="Report Views">

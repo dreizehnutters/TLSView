@@ -479,11 +479,30 @@ def _dedup_rank(scan: RawTargetScan) -> Tuple[float, int, str]:
     return (effective_ts, len(scan.findings), scan.source_file)
 
 
+def apply_client_safe_mode(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Strip operator-internal filenames and rejected/error logs for client sharing."""
+    meta = payload.setdefault("meta", {})
+    meta["clientMode"] = True
+    meta["rejected"] = []
+    stats = meta.get("stats")
+    if isinstance(stats, dict):
+        stats["rejectedCount"] = 0
+        stats["duplicatesSkipped"] = 0
+        stats["filesScanned"] = 0
+    policy = meta.get("policy")
+    if isinstance(policy, dict) and "file" in policy:
+        policy["file"] = ""
+    for target in payload.get("targets", []):
+        target["sourceFile"] = None
+    return payload
+
+
 def normalize_scan_results(
     parse_result: ParseResult,
     title: str = "TLSView Report",
     tool_version: str = "0.1.0",
     reference_time: Optional[_dt.datetime] = None,
+    noise_preset: str = "internal",
 ) -> NormalizationOutput:
     """Deduplicate, normalize, and assemble the canonical TLSView data payload."""
     ref_time = reference_time or _dt.datetime.now(_dt.timezone.utc)
@@ -644,6 +663,8 @@ def normalize_scan_results(
             "title": title,
             "generatedAt": ref_time.strftime("%Y-%m-%dT%H:%M:%SZ"),
             "toolVersion": tool_version,
+            "clientMode": False,
+            "defaultNoisePreset": noise_preset,
             "stats": {
                 "filesScanned": parse_result.files_scanned,
                 "targetsAccepted": len(normalized_targets),

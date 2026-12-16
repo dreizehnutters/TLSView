@@ -286,6 +286,40 @@ class TestHtmlBuilderAndCli(unittest.TestCase):
                 rc_strict = tlsview.main([str(FIXTURES), "-o", str(out_file), "--strict"])
             self.assertEqual(rc_strict, 1)
 
+    def test_client_mode_and_noise_preset_cli(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            out_file = Path(td) / "client.html"
+            buf = io.StringIO()
+            with redirect_stderr(buf):
+                rc = tlsview.main(
+                    [
+                        str(FIXTURES),
+                        "-o",
+                        str(out_file),
+                        "--client-mode",
+                        "--noise-preset",
+                        "external",
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            self.assertIn("Client-safe mode:   enabled", buf.getvalue())
+            html_text = out_file.read_text(encoding="utf-8")
+            m = re.search(
+                r'<script id="tlsview-data" type="application/json">(.*?)</script>',
+                html_text,
+                re.DOTALL,
+            )
+            self.assertIsNotNone(m)
+            embedded = json.loads(m.group(1))
+            self.assertTrue(embedded["meta"]["clientMode"])
+            self.assertEqual(embedded["meta"]["defaultNoisePreset"], "external")
+            self.assertEqual(embedded["meta"]["rejected"], [])
+            self.assertEqual(embedded["meta"]["stats"]["rejectedCount"], 0)
+            for t in embedded["targets"]:
+                self.assertIsNone(t["sourceFile"])
+            self.assertNotIn("broken_fatal_timeout.json", html_text)
+            self.assertNotIn("pretty_single.json", html_text)
+
     def test_standalone_bundle_build_and_run(self) -> None:
         import build as bundle_builder
 

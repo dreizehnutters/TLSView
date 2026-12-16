@@ -196,6 +196,26 @@ class TestPolicyEvaluation(unittest.TestCase):
             self.assertIn("Policy evaluated:   BSI TR-02102-2", proc.stderr)
             self.assertIn("BSI TR-02102-2", out_html.read_text(encoding="utf-8"))
 
+    def test_all_builtin_policy_presets_load_and_evaluate(self) -> None:
+        presets = [
+            "bsi-tr-02102-2.json",
+            "mozilla-modern.json",
+            "mozilla-intermediate.json",
+            "pci-dss-4.0.json",
+        ]
+        for fname in presets:
+            pol = load_policy(ROOT / "policies" / fname)
+            pr = parse_inputs([str(FIXTURES / "pretty_multi.json")])
+            norm = normalize_scan_results(pr, reference_time=REF_TIME)
+            apply_policy(norm.payload, pol)
+            self.assertEqual(norm.payload["meta"]["policy"]["name"], pol["name"])
+            # Mozilla Modern forbids TLS 1.2 -> modern.corp.local (offers TLS 1.2 + 1.3) fails Modern
+            by_key = {t["key"]: t for t in norm.payload["targets"]}
+            if fname == "mozilla-modern.json":
+                self.assertEqual(by_key["modern.corp.local:443"]["policyStatus"], "FAIL")
+            else:
+                self.assertEqual(by_key["modern.corp.local:443"]["policyStatus"], "PASS")
+
 
 if __name__ == "__main__":
     unittest.main()
