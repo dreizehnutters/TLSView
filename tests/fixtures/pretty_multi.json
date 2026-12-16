@@ -1,0 +1,117 @@
+{
+  "Invocation": "testssl.sh --file targets.txt --jsonfile-pretty pretty_multi.json",
+  "version": "3.2rc3",
+  "startTime": "1734355000",
+  "scanResult": [
+    {
+      "targetHost": "modern.corp.local",
+      "ip": "10.0.2.15",
+      "port": "443",
+      "service": "HTTP",
+      "protocols": [
+        { "id": "SSLv2", "severity": "OK", "finding": "not offered" },
+        { "id": "SSLv3", "severity": "OK", "finding": "not offered" },
+        { "id": "TLS1", "severity": "OK", "finding": "not offered" },
+        { "id": "TLS1_1", "severity": "OK", "finding": "not offered" },
+        { "id": "TLS1_2", "severity": "OK", "finding": "offered" },
+        { "id": "TLS1_3", "severity": "OK", "finding": "offered with final" }
+      ],
+      "serverDefaults": [
+        { "id": "cert_commonName", "severity": "INFO", "finding": "modern.corp.local" },
+        { "id": "cert_subjectAltName", "severity": "INFO", "finding": "modern.corp.local" },
+        { "id": "cert_caIssuers", "severity": "INFO", "finding": "DigiCert Global G2" },
+        { "id": "cert_keySize", "severity": "OK", "finding": "EC 256 bits" },
+        { "id": "cert_signatureAlgorithm", "severity": "OK", "finding": "ECDSA with SHA256" },
+        { "id": "cert_notBefore", "severity": "INFO", "finding": "2026-06-01 00:00" },
+        { "id": "cert_notAfter", "severity": "INFO", "finding": "2027-09-01 00:00" },
+        { "id": "cert_fingerprintSHA256", "severity": "INFO", "finding": "ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789" }
+      ],
+      "vulnerabilities": [
+        { "id": "heartbleed", "severity": "OK", "finding": "not vulnerable (OK)" },
+        { "id": "CCS", "severity": "OK", "finding": "not vulnerable (OK)" },
+        { "id": "ticketbleed", "severity": "OK", "finding": "not vulnerable (OK)" },
+        { "id": "ROBOT", "severity": "OK", "finding": "not vulnerable (OK)" },
+        { "id": "POODLE_SSL", "severity": "OK", "finding": "not vulnerable (OK)" },
+        { "id": "SWEET32", "severity": "OK", "finding": "not vulnerable (OK)" },
+        { "id": "DROWN", "severity": "OK", "finding": "not vulnerable (OK)" },
+        { "id": "BEAST", "severity": "OK", "finding": "not vulnerable (OK)" },
+        { "id": "LUCKY13", "severity": "OK", "finding": "not vulnerable (OK)" }
+      ],
+      "rating": [
+        { "id": "overall_grade", "severity": "OK", "finding": "A+" }
+      ]
+    },
+    {
+      "targetHost": "legacy-printer.corp.local",
+      "ip": "10.0.9.50",
+      "port": "443",
+      "service": "HTTP",
+      "protocols": [
+        { "id": "SSLv2", "severity": "CRITICAL", "cwe": "CWE-326", "finding": "offered (NOT ok)" },
+        { "id": "SSLv3", "severity": "HIGH", "cwe": "CWE-326", "finding": "offered (NOT ok)" },
+        { "id": "TLS1", "severity": "LOW", "cwe": "CWE-326", "finding": "offered (deprecated)" },
+        { "id": "TLS1_1", "severity": "OK", "finding": "not offered" },
+        { "id": "TLS1_2", "severity": "OK", "finding": "not offered" },
+        { "id": "TLS1_3", "severity": "OK", "finding": "not offered" }
+      ],
+      "ciphers": [
+        { "id": "cipherlist_EXPORT", "severity": "CRITICAL", "cwe": "CWE-327", "finding": "offered" },
+        { "id": "RC4", "severity": "HIGH", "cve": "CVE-2013-2566", "cwe": "CWE-326", "finding": "offered (NOT ok)" }
+      ],
+      "serverDefaults": [
+        { "id": "cert_commonName", "severity": "INFO", "finding": "PRINTER-01" },
+        { "id": "cert_caIssuers", "severity": "INFO", "finding": "PRINTER-01" },
+        { "id": "cert_trust", "severity": "HIGH", "finding": "NOT ok (self signed)" },
+        { "id": "cert_chain_of_trust", "severity": "HIGH", "finding": "NOT ok (self signed)" },
+        { "id": "cert_keySize", "severity": "HIGH", "cwe": "CWE-326", "finding": "RSA 1024 bits (exponent is 65537)" },
+        { "id": "cert_signatureAlgorithm", "severity": "HIGH", "cwe": "CWE-328", "finding": "SHA1 with RSA" },
+        { "id": "cert_notBefore", "severity": "INFO", "finding": "2018-01-01 00:00" },
+        { "id": "cert_notAfter", "severity": "CRITICAL", "finding": "2023-01-01 00:00 (expired)" },
+        { "id": "cert_expirationStatus", "severity": "CRITICAL", "finding": "expired" },
+        { "id": "cert_fingerprintSHA256", "severity": "INFO", "finding": "DEAD0000BEEF0000DEAD0000BEEF0000DEAD0000BEEF0000DEAD0000BEEF0000" }
+      ],
+      "vulnerabilities": [
+        { "id": "heartbleed", "severity": "CRITICAL", "cve": "CVE-2014-0160", "cwe": "CWE-119", "finding": "VULNERABLE (NOT ok)" },
+        { "id": "POODLE_SSL", "severity": "HIGH", "cve": "CVE-2014-3566", "cwe": "CWE-310", "finding": "VULNERABLE (NOT ok), uses SSLv3+CBC" },
+        { "id": "DROWN", "severity": "CRITICAL", "cve": "CVE-2016-0800", "cwe": "CWE-310", "finding": "VULNERABLE (NOT ok), SSLv2 offered" },
+        { "id": "SWEET32", "severity": "MEDIUM", "cve": "CVE-2016-2183", "finding": "VULNERABLE, uses 64 bit block ciphers" }
+      ],
+      "rating": [
+        { "id": "overall_grade", "severity": "CRITICAL", "finding": "F" },
+        { "id": "grade_cap_reason_1", "severity": "INFO", "finding": "Grade capped to F. Vulnerable to Heartbleed" }
+      ]
+    },
+    {
+      "targetHost": "mail.corp.local",
+      "ip": "10.0.3.25",
+      "port": "25",
+      "service": "SMTP",
+      "protocols": [
+        { "id": "SSLv2", "severity": "OK", "finding": "not offered" },
+        { "id": "SSLv3", "severity": "OK", "finding": "not offered" },
+        { "id": "TLS1", "severity": "LOW", "cwe": "CWE-326", "finding": "offered (deprecated)" },
+        { "id": "TLS1_1", "severity": "OK", "finding": "not offered" },
+        { "id": "TLS1_2", "severity": "OK", "finding": "offered" },
+        { "id": "TLS1_3", "severity": "OK", "finding": "offered with final" }
+      ],
+      "serverDefaults": [
+        { "id": "cert_commonName", "severity": "INFO", "finding": "*.corp.local" },
+        { "id": "cert_subjectAltName", "severity": "INFO", "finding": "*.corp.local corp.local" },
+        { "id": "cert_caIssuers", "severity": "INFO", "finding": "Corp Internal Issuing CA" },
+        { "id": "cert_keySize", "severity": "OK", "finding": "RSA 2048 bits (exponent is 65537)" },
+        { "id": "cert_signatureAlgorithm", "severity": "OK", "finding": "SHA256 with RSA" },
+        { "id": "cert_notBefore", "severity": "INFO", "finding": "2025-06-01 00:00" },
+        { "id": "cert_notAfter", "severity": "INFO", "finding": "2027-06-01 23:59" },
+        { "id": "cert_fingerprintSHA256", "severity": "INFO", "finding": "AA11BB22CC33DD44EE55FF6677889900AA11BB22CC33DD44EE55FF6677889900" }
+      ],
+      "vulnerabilities": [
+        { "id": "heartbleed", "severity": "OK", "finding": "not vulnerable (OK)" },
+        { "id": "SWEET32", "severity": "OK", "finding": "not vulnerable (OK)" }
+      ],
+      "rating": [
+        { "id": "overall_grade", "severity": "MEDIUM", "finding": "B" }
+      ]
+    }
+  ],
+  "scanTime": "89"
+}

@@ -1,0 +1,9 @@
+[
+  {
+    "id": "scanProblem",
+    "ip": "10.0.1.22",
+    "port": "8443",
+    "severity": "FATAL",
+    "finding": "Can't connect to 10.0.1.22:8443"
+  }
+]

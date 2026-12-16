@@ -1,0 +1,204 @@
+[
+  {
+    "id": "service",
+    "ip": "api.corp.local/10.0.1.10",
+    "port": "443",
+    "severity": "INFO",
+    "finding": "HTTP"
+  },
+  {
+    "id": "SSLv2",
+    "ip": "api.corp.local/10.0.1.10",
+    "port": "443",
+    "severity": "OK",
+    "finding": "not offered"
+  },
+  {
+    "id": "SSLv3",
+    "ip": "api.corp.local/10.0.1.10",
+    "port": "443",
+    "severity": "OK",
+    "finding": "not offered"
+  },
+  {
+    "id": "TLS1",
+    "ip": "api.corp.local/10.0.1.10",
+    "port": "443",
+    "severity": "LOW",
+    "cwe": "CWE-326",
+    "finding": "offered (deprecated)"
+  },
+  {
+    "id": "TLS1_1",
+    "ip": "api.corp.local/10.0.1.10",
+    "port": "443",
+    "severity": "LOW",
+    "cwe": "CWE-326",
+    "finding": "offered (deprecated)"
+  },
+  {
+    "id": "TLS1_2",
+    "ip": "api.corp.local/10.0.1.10",
+    "port": "443",
+    "severity": "OK",
+    "finding": "offered"
+  },
+  {
+    "id": "TLS1_3",
+    "ip": "api.corp.local/10.0.1.10",
+    "port": "443",
+    "severity": "OK",
+    "finding": "not offered"
+  },
+  {
+    "id": "cipherlist_3DES_IDEA",
+    "ip": "api.corp.local/10.0.1.10",
+    "port": "443",
+    "severity": "MEDIUM",
+    "cwe": "CWE-326",
+    "finding": "offered"
+  },
+  {
+    "id": "SWEET32",
+    "ip": "api.corp.local/10.0.1.10",
+    "port": "443",
+    "severity": "MEDIUM",
+    "cve": "CVE-2016-2183 CVE-2016-6329",
+    "cwe": "CWE-326",
+    "finding": "VULNERABLE, uses 64 bit block ciphers"
+  },
+  {
+    "id": "heartbleed",
+    "ip": "api.corp.local/10.0.1.10",
+    "port": "443",
+    "severity": "OK",
+    "cve": "CVE-2014-0160",
+    "finding": "not vulnerable (OK), no heartbeat extension"
+  },
+  {
+    "id": "ROBOT",
+    "ip": "api.corp.local/10.0.1.10",
+    "port": "443",
+    "severity": "OK",
+    "finding": "not vulnerable (OK)"
+  },
+  {
+    "id": "cert_commonName",
+    "ip": "api.corp.local/10.0.1.10",
+    "port": "443",
+    "severity": "INFO",
+    "finding": "*.corp.local"
+  },
+  {
+    "id": "cert_subjectAltName",
+    "ip": "api.corp.local/10.0.1.10",
+    "port": "443",
+    "severity": "INFO",
+    "finding": "*.corp.local corp.local"
+  },
+  {
+    "id": "cert_caIssuers",
+    "ip": "api.corp.local/10.0.1.10",
+    "port": "443",
+    "severity": "INFO",
+    "finding": "Corp Internal Issuing CA"
+  },
+  {
+    "id": "cert_trust",
+    "ip": "api.corp.local/10.0.1.10",
+    "port": "443",
+    "severity": "OK",
+    "finding": "Ok via SAN and CN"
+  },
+  {
+    "id": "cert_chain_of_trust",
+    "ip": "api.corp.local/10.0.1.10",
+    "port": "443",
+    "severity": "HIGH",
+    "finding": "NOT ok (chain incomplete / untrusted internal CA)"
+  },
+  {
+    "id": "cert_keySize",
+    "ip": "api.corp.local/10.0.1.10",
+    "port": "443",
+    "severity": "OK",
+    "finding": "RSA 2048 bits (exponent is 65537)"
+  },
+  {
+    "id": "cert_signatureAlgorithm",
+    "ip": "api.corp.local/10.0.1.10",
+    "port": "443",
+    "severity": "OK",
+    "finding": "SHA256 with RSA"
+  },
+  {
+    "id": "cert_notBefore",
+    "ip": "api.corp.local/10.0.1.10",
+    "port": "443",
+    "severity": "INFO",
+    "finding": "2025-06-01 00:00"
+  },
+  {
+    "id": "cert_notAfter",
+    "ip": "api.corp.local/10.0.1.10",
+    "port": "443",
+    "severity": "INFO",
+    "finding": "2027-06-01 23:59"
+  },
+  {
+    "id": "cert_expirationStatus",
+    "ip": "api.corp.local/10.0.1.10",
+    "port": "443",
+    "severity": "OK",
+    "finding": "valid (167 days)"
+  },
+  {
+    "id": "cert_fingerprintSHA256",
+    "ip": "api.corp.local/10.0.1.10",
+    "port": "443",
+    "severity": "INFO",
+    "finding": "AA11BB22CC33DD44EE55FF6677889900AA11BB22CC33DD44EE55FF6677889900"
+  },
+  {
+    "id": "OCSP_stapling",
+    "ip": "api.corp.local/10.0.1.10",
+    "port": "443",
+    "severity": "LOW",
+    "finding": "not offered"
+  },
+  {
+    "id": "HSTS",
+    "ip": "api.corp.local/10.0.1.10",
+    "port": "443",
+    "severity": "LOW",
+    "finding": "not offered"
+  },
+  {
+    "id": "DNS_CAA",
+    "ip": "api.corp.local/10.0.1.10",
+    "port": "443",
+    "severity": "INFO",
+    "finding": "not offered"
+  },
+  {
+    "id": "overall_grade",
+    "ip": "api.corp.local/10.0.1.10",
+    "port": "443",
+    "severity": "WARN",
+    "finding": "T"
+  },
+  {
+    "id": "grade_cap_reason_1",
+    "ip": "api.corp.local/10.0.1.10",
+    "port": "443",
+    "severity": "INFO",
+    "finding": "Grade capped to T. Certificate is not trusted"
+  },
+  {
+    "id": "scanTime",
+    "ip": "api.corp.local/10.0.1.10",
+    "port": "443",
+    "severity": "INFO",
+    "finding": "28"
+  }
+]

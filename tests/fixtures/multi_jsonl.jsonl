@@ -1,0 +1,13 @@
+{"id": "service", "ip": "dc01.corp.local/10.0.0.10", "port": "389", "severity": "INFO", "finding": "LDAP"}
+{"id": "TLS1", "ip": "dc01.corp.local/10.0.0.10", "port": "389", "severity": "LOW", "cwe": "CWE-326", "finding": "offered (deprecated)"}
+{"id": "TLS1_2", "ip": "dc01.corp.local/10.0.0.10", "port": "389", "severity": "OK", "finding": "offered"}
+{"id": "cert_commonName", "ip": "dc01.corp.local/10.0.0.10", "port": "389", "severity": "INFO", "finding": "dc01.corp.local"}
+{"id": "cert_caIssuers", "ip": "dc01.corp.local/10.0.0.10", "port": "389", "severity": "INFO", "finding": "Corp Root CA"}
+{"id": "cert_keySize", "ip": "dc01.corp.local/10.0.0.10", "port": "389", "severity": "OK", "finding": "RSA 2048 bits"}
+{"id": "cert_signatureAlgorithm", "ip": "dc01.corp.local/10.0.0.10", "port": "389", "severity": "OK", "finding": "SHA256 with RSA"}
+{"id": "cert_notBefore", "ip": "dc01.corp.local/10.0.0.10", "port": "389", "severity": "INFO", "finding": "2026-01-01 00:00"}
+{"id": "cert_notAfter", "ip": "dc01.corp.local/10.0.0.10", "port": "389", "severity": "WARN", "finding": "2027-01-05 00:00"}
+{"id": "cert_expirationStatus", "ip": "dc01.corp.local/10.0.0.10", "port": "389", "severity": "WARN", "finding": "expires < 30 days (20 days)"}
+{"id": "cert_fingerprintSHA256", "ip": "dc01.corp.local/10.0.0.10", "port": "389", "severity": "INFO", "finding": "9988776655443322110099887766554433221100998877665544332211009988"}
+{"id": "overall_grade", "ip": "dc01.corp.local/10.0.0.10", "port": "389", "severity": "MEDIUM", "finding": "C"}
+{"id": "scanTime", "ip": "dc01.corp.local/10.0.0.10", "port": "389", "severity": "INFO", "finding": "19"}

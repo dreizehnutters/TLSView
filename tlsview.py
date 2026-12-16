@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+"""TLSView — Offline-first testssl.sh JSON to single-file interactive HTML report generator."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+from typing import Optional, Sequence
+
+from src import __version__
+from src.cli.builder import write_html_report
+from src.cli.normalizer import normalize_scan_results
+from src.cli.parser import parse_inputs
+
+
+def build_arg_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="tlsview.py",
+        description=(
+            "Convert testssl.sh JSON/JSONL scan outputs into a single, portable, "
+            "offline interactive HTML dashboard."
+        ),
+    )
+    parser.add_argument(
+        "inputs",
+        nargs="+",
+        metavar="input_path",
+        help="One or more .json/.jsonl files or directories (recursively scanned).",
+    )
+    parser.add_argument(
+        "-o",
+        "--output",
+        default="tlsview-report.html",
+        help="Path to the generated single-file HTML report (default: tlsview-report.html).",
+    )
+    parser.add_argument(
+        "--title",
+        default="TLSView Report",
+        help="Custom report title shown in the header (default: TLSView Report).",
+    )
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="Exit with a non-zero status code if any broken/partial scans are rejected.",
+    )
+    parser.add_argument(
+        "-V",
+        "--version",
+        action="version",
+        version=f"TLSView {__version__}",
+    )
+    return parser
+
+
+def format_summary(stats: dict, rejected: list[dict]) -> str:
+    lines = [
+        "TLSView Summary:",
+        f"  Files scanned:      {stats['filesScanned']}",
+        f"  Targets accepted:   {stats['targetsAccepted']}",
+        f"  Duplicates skipped: {stats['duplicatesSkipped']}",
+        f"  Broken/rejected:    {stats['rejectedCount']}",
+    ]
+    for item in rejected:
+        target_part = f" [{item['target']}]" if item.get("target") else ""
+        lines.append(f"    - {item['file']}{target_part} ({item['reason']})")
+    return "\n".join(lines)
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    parser = build_arg_parser()
+    args = parser.parse_args(argv)
+
+    try:
+        parse_result = parse_inputs(args.inputs)
+    except FileNotFoundError as exc:
+        print(f"[ERROR] {exc}", file=sys.stderr)
+        return 2
+
+    if parse_result.files_scanned == 0:
+        print("[ERROR] No .json or .jsonl files found in the specified input path(s).", file=sys.stderr)
+        return 2
+
+    norm = normalize_scan_results(
+        parse_result,
+        title=args.title,
+        tool_version=__version__,
+    )
+
+    for notice in norm.dedup_notices:
+        print(notice, file=sys.stderr)
+
+    out_path = Path(args.output)
+    write_html_report(norm.payload, out_path)
+
+    meta = norm.payload["meta"]
+    print(format_summary(meta["stats"], meta["rejected"]), file=sys.stderr)
+    print(f"Report written to: {out_path.resolve()}", file=sys.stderr)
+
+    if args.strict and meta["stats"]["rejectedCount"] > 0:
+        return 1
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

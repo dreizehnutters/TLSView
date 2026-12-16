@@ -1,0 +1,15 @@
+{
+  "Invocation": "testssl.sh --jsonfile-pretty broken_interrupted.json https://half.corp.local:443",
+  "startTime": "1734352000",
+  "scanResult": [
+    {
+      "targetHost": "half.corp.local",
+      "ip": "10.0.1.99",
+      "port": "443",
+      "protocols": [
+        { "id": "SSLv2", "severity": "OK", "finding": "not offered" }
+      ]
+    }
+  ],
+  "scanTime": "Scan interrupted"
+}

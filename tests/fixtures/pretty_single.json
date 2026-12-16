@@ -1,0 +1,71 @@
+{
+  "Invocation": "testssl.sh --jsonfile-pretty pretty_single.json https://app.corp.local:443",
+  "at": "kali:/tmp",
+  "version": "3.2rc3",
+  "openssl": "OpenSSL 3.0.13",
+  "startTime": "1734354000",
+  "scanResult": [
+    {
+      "targetHost": "app.corp.local",
+      "ip": "10.0.1.5",
+      "port": "443",
+      "rDNS": "app.corp.local.",
+      "service": "HTTP",
+      "protocols": [
+        { "id": "SSLv2", "severity": "OK", "finding": "not offered" },
+        { "id": "SSLv3", "severity": "OK", "finding": "not offered" },
+        { "id": "TLS1", "severity": "LOW", "cwe": "CWE-326", "finding": "offered (deprecated)" },
+        { "id": "TLS1_1", "severity": "LOW", "cwe": "CWE-326", "finding": "offered (deprecated)" },
+        { "id": "TLS1_2", "severity": "OK", "finding": "offered" },
+        { "id": "TLS1_3", "severity": "OK", "finding": "offered with final" }
+      ],
+      "ciphers": [
+        { "id": "cipherlist_3DES_IDEA", "severity": "MEDIUM", "cwe": "CWE-326", "finding": "offered" }
+      ],
+      "serverDefaults": [
+        { "id": "cert_commonName <cert#1>", "severity": "INFO", "finding": "*.corp.local" },
+        { "id": "cert_subjectAltName <cert#1>", "severity": "INFO", "finding": "*.corp.local corp.local" },
+        { "id": "cert_caIssuers <cert#1>", "severity": "INFO", "finding": "Corp Internal Issuing CA" },
+        { "id": "cert_chain_of_trust <cert#1>", "severity": "HIGH", "finding": "NOT ok (untrusted root)" },
+        { "id": "cert_keySize <cert#1>", "severity": "OK", "finding": "RSA 2048 bits (exponent is 65537)" },
+        { "id": "cert_signatureAlgorithm <cert#1>", "severity": "OK", "finding": "SHA256 with RSA" },
+        { "id": "cert_notBefore <cert#1>", "severity": "INFO", "finding": "2025-06-01 00:00" },
+        { "id": "cert_notAfter <cert#1>", "severity": "INFO", "finding": "2027-06-01 23:59" },
+        { "id": "cert_fingerprintSHA256 <cert#1>", "severity": "INFO", "finding": "AA11BB22CC33DD44EE55FF6677889900AA11BB22CC33DD44EE55FF6677889900" },
+        { "id": "cert_commonName <cert#2>", "severity": "INFO", "finding": "app.corp.local" },
+        { "id": "cert_subjectAltName <cert#2>", "severity": "INFO", "finding": "app.corp.local app-ec.corp.local" },
+        { "id": "cert_caIssuers <cert#2>", "severity": "INFO", "finding": "Corp Internal ECDSA CA" },
+        { "id": "cert_chain_of_trust <cert#2>", "severity": "HIGH", "finding": "NOT ok (untrusted root)" },
+        { "id": "cert_keySize <cert#2>", "severity": "OK", "finding": "EC 256 bits" },
+        { "id": "cert_signatureAlgorithm <cert#2>", "severity": "OK", "finding": "ECDSA with SHA256" },
+        { "id": "cert_notBefore <cert#2>", "severity": "INFO", "finding": "2026-01-01 00:00" },
+        { "id": "cert_notAfter <cert#2>", "severity": "INFO", "finding": "2027-03-01 00:00" },
+        { "id": "cert_fingerprintSHA256 <cert#2>", "severity": "INFO", "finding": "1122334455667788990011223344556677889900112233445566778899001122" },
+        { "id": "OCSP_stapling", "severity": "LOW", "finding": "not offered" },
+        { "id": "cert_revocation", "severity": "INFO", "finding": "CRL distribution points missing" }
+      ],
+      "headerResponse": [
+        { "id": "HSTS", "severity": "LOW", "finding": "not offered" },
+        { "id": "HTTP_status_code", "severity": "INFO", "finding": "200 OK" },
+        { "id": "HTTP_clock_skew", "severity": "INFO", "finding": "0 sec from localtime" }
+      ],
+      "vulnerabilities": [
+        { "id": "heartbleed", "severity": "OK", "cve": "CVE-2014-0160", "finding": "not vulnerable (OK)" },
+        { "id": "CCS", "severity": "OK", "cve": "CVE-2014-0224", "finding": "not vulnerable (OK)" },
+        { "id": "ticketbleed", "severity": "OK", "cve": "CVE-2016-9244", "finding": "not vulnerable (OK)" },
+        { "id": "ROBOT", "severity": "HIGH", "cve": "CVE-2017-13099", "cwe": "CWE-203", "finding": "VULNERABLE (weak oracle)" },
+        { "id": "POODLE_SSL", "severity": "OK", "cve": "CVE-2014-3566", "finding": "not vulnerable (OK)" },
+        { "id": "SWEET32", "severity": "MEDIUM", "cve": "CVE-2016-2183 CVE-2016-6329", "cwe": "CWE-326", "finding": "VULNERABLE, uses 64 bit block ciphers" },
+        { "id": "DROWN", "severity": "OK", "cve": "CVE-2016-0800", "finding": "not vulnerable on this host and port (OK)" },
+        { "id": "BEAST", "severity": "LOW", "cve": "CVE-2011-3389", "finding": "TLS1: ECDHE-RSA-AES128-SHA — VULNERABLE" },
+        { "id": "LUCKY13", "severity": "LOW", "cve": "CVE-2013-0169", "finding": "potentially VULNERABLE, uses cipher block chaining (CBC) ciphers with TLS" }
+      ],
+      "rating": [
+        { "id": "overall_grade", "severity": "HIGH", "finding": "T" },
+        { "id": "grade_cap_reason_1", "severity": "INFO", "finding": "Grade capped to T. Certificate is not trusted" },
+        { "id": "grade_cap_reason_2", "severity": "INFO", "finding": "Grade capped to B. TLS 1.0 offered" }
+      ]
+    }
+  ],
+  "scanTime": "31"
+}

@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{{TITLE}}</title>
+  <style>
+/* {{STYLES}} */
+  </style>
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+            <path d="M9 12l2 2 4-4"/>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <h1 id="report-title" class="report-title">{{TITLE}}</h1>
+          <div id="report-subtitle" class="report-subtitle">Loading report…</div>
+        </div>
+      </div>
+
+      <div class="topbar-actions no-print">
+        <button id="btn-ingestion" class="btn btn-ghost" type="button" title="View ingestion summary and rejected scans">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+          <span>Ingestion Notes</span>
+          <span id="rejected-badge" class="pill-count hidden">0</span>
+        </button>
+
+        <div class="dropdown" id="export-dropdown">
+          <button id="btn-export-menu" class="btn btn-primary" type="button" aria-haspopup="true" aria-expanded="false">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            <span>Export</span>
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+          </button>
+          <div id="export-menu" class="dropdown-menu hidden" role="menu">
+            <div class="dropdown-header">Respects active filters &amp; search</div>
+            <button type="button" class="dropdown-item" data-export="md">
+              <strong>Markdown Report (.md)</strong>
+              <span>Grouped by severity for pentest reports</span>
+            </button>
+            <button type="button" class="dropdown-item" data-export="csv-findings">
+              <strong>CSV — Findings (.csv)</strong>
+              <span>Flat target-by-finding table</span>
+            </button>
+            <button type="button" class="dropdown-item" data-export="csv-targets">
+              <strong>CSV — Targets (.csv)</strong>
+              <span>Endpoint summary &amp; cert expiry</span>
+            </button>
+            <button type="button" class="dropdown-item" data-export="json">
+              <strong>Normalized JSON (.json)</strong>
+              <span>Clean, LLM-ready filtered dataset</span>
+            </button>
+            <div class="dropdown-sep"></div>
+            <button type="button" class="dropdown-item" data-export="print">
+              <strong>Print / Save PDF</strong>
+              <span>Print-optimized light report layout</span>
+            </button>
+          </div>
+        </div>
+
+        <button id="btn-theme" class="btn btn-icon" type="button" title="Toggle light/dark theme" aria-label="Toggle light/dark theme">
+          <svg id="icon-sun" class="hidden" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+          <svg id="icon-moon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <section class="controls-bar no-print">
+      <div class="controls-left">
+        <div class="search-box">
+          <svg class="search-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          <input id="global-search" type="search" placeholder="Search hosts, IPs, ports, finding IDs, CVEs, cert CNs…  ( / )" autocomplete="off" spellcheck="false">
+          <button id="btn-clear-search" class="search-clear hidden" type="button" title="Clear search">&times;</button>
+        </div>
+
+        <label class="noise-toggle" id="noise-toggle-wrap" title="Hides common internal-network false positives (internal CA trust, OCSP, HSTS, CAA, etc.) without deleting them">
+          <input id="noise-filter-toggle" type="checkbox" checked>
+          <span class="toggle-track"><span class="toggle-thumb"></span></span>
+          <span class="noise-label">
+            Internal Noise Filter: <strong id="noise-state-label">ON</strong>
+            <span id="noise-muted-badge" class="muted-pill">0 muted</span>
+          </span>
+        </label>
+        <button id="btn-noise-info" class="btn-micro-info" type="button" title="Show muted internal-network rules">?</button>
+      </div>
+
+      <nav class="view-tabs" role="tablist" aria-label="Report Views">
+        <button class="tab-btn active" role="tab" aria-selected="true" data-view="findings">
+          Findings <span id="tab-count-findings" class="tab-count">0</span>
+        </button>
+        <button class="tab-btn" role="tab" aria-selected="false" data-view="targets">
+          Targets <span id="tab-count-targets" class="tab-count">0</span>
+        </button>
+        <button class="tab-btn" role="tab" aria-selected="false" data-view="certs">
+          Certificates <span id="tab-count-certs" class="tab-count">0</span>
+        </button>
+        <button class="tab-btn" role="tab" aria-selected="false" data-view="matrix">
+          Protocol &amp; Vuln Matrix
+        </button>
+      </nav>
+    </section>
+
+    <main class="main-content">
+      <section id="kpi-strip" class="kpi-grid" aria-label="Summary KPIs"></section>
+      <section id="view-container" class="view-panel"></section>
+    </main>
+
+    <footer class="footer">
+      <span>Generated by <strong>TLSView</strong> (offline single-file report)</span>
+      <span id="footer-meta"></span>
+    </footer>
+  </div>
+
+  <!-- Target Detail Drawer -->
+  <div id="drawer-backdrop" class="backdrop hidden no-print"></div>
+  <aside id="target-drawer" class="drawer hidden no-print" aria-label="Target Details">
+    <div class="drawer-header">
+      <div>
+        <h2 id="drawer-title" class="drawer-title"></h2>
+        <div id="drawer-subtitle" class="drawer-subtitle"></div>
+      </div>
+      <div class="drawer-header-actions">
+        <button id="btn-drawer-copy-md" class="btn btn-sm btn-ghost" type="button">Copy MD</button>
+        <button id="btn-drawer-close" class="btn btn-icon" type="button" aria-label="Close drawer">&times;</button>
+      </div>
+    </div>
+    <div id="drawer-body" class="drawer-body"></div>
+  </aside>
+
+  <!-- Generic Modal (Ingestion Notes / Noise Filter Rules) -->
+  <div id="modal-backdrop" class="backdrop hidden no-print"></div>
+  <div id="modal-dialog" class="modal hidden no-print" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-header">
+      <h2 id="modal-title" class="modal-title"></h2>
+      <button id="btn-modal-close" class="btn btn-icon" type="button" aria-label="Close modal">&times;</button>
+    </div>
+    <div id="modal-body" class="modal-body"></div>
+  </div>
+
+  <!-- Toast notifications -->
+  <div id="toast-container" class="toast-container no-print" aria-live="polite"></div>
+
+  <script id="tlsview-data" type="application/json">{{DATA_JSON}}</script>
+  <script>
+/* {{APP_JS}} */
+  </script>
+</body>
+</html>

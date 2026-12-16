@@ -1,0 +1,20 @@
+{
+  "Invocation": "testssl.sh --jsonfile-pretty duplicate_older.json https://app.corp.local:443",
+  "version": "3.2rc3",
+  "startTime": "1734000000",
+  "scanResult": [
+    {
+      "targetHost": "app.corp.local",
+      "ip": "10.0.1.5",
+      "port": "443",
+      "service": "HTTP",
+      "protocols": [
+        { "id": "TLS1_2", "severity": "OK", "finding": "offered" }
+      ],
+      "rating": [
+        { "id": "overall_grade", "severity": "OK", "finding": "A" }
+      ]
+    }
+  ],
+  "scanTime": "12"
+}
