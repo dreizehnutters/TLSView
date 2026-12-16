@@ -12,6 +12,7 @@ from src import __version__
 from src.cli.builder import write_html_report
 from src.cli.normalizer import normalize_scan_results
 from src.cli.parser import parse_inputs
+from src.cli.policy import apply_policy, load_policy
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
@@ -40,6 +41,17 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Custom report title shown in the header (default: TLSView Report).",
     )
     parser.add_argument(
+        "-p",
+        "--policy",
+        default=None,
+        metavar="POLICY_JSON",
+        help=(
+            "Optional JSON compliance policy file (e.g. policies/bsi-tr-02102-2.json) "
+            "to evaluate protocols, ciphers, curves, and certificates instead of relying "
+            "solely on testssl.sh's built-in severity ratings."
+        ),
+    )
+    parser.add_argument(
         "--strict",
         action="store_true",
         help="Exit with a non-zero status code if any broken/partial scans are rejected.",
@@ -53,7 +65,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def format_summary(stats: dict, rejected: list[dict]) -> str:
+def format_summary(stats: dict, rejected: list[dict], policy: Optional[dict] = None) -> str:
     lines = [
         "TLSView Summary:",
         f"  Files scanned:      {stats['filesScanned']}",
@@ -61,6 +73,13 @@ def format_summary(stats: dict, rejected: list[dict]) -> str:
         f"  Duplicates skipped: {stats['duplicatesSkipped']}",
         f"  Broken/rejected:    {stats['rejectedCount']}",
     ]
+    if policy:
+        lines.append(
+            f"  Policy evaluated:   {policy['name']} "
+            f"({policy['compliantTargets']} pass / {policy['nonCompliantTargets']} fail)"
+        )
+    else:
+        lines.append("  Policy evaluated:   none (testssl.sh default)")
     for item in rejected:
         target_part = f" [{item['target']}]" if item.get("target") else ""
         lines.append(f"    - {item['file']}{target_part} ({item['reason']})")
@@ -70,6 +89,14 @@ def format_summary(stats: dict, rejected: list[dict]) -> str:
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = build_arg_parser()
     args = parser.parse_args(argv)
+
+    policy_obj = None
+    if args.policy:
+        try:
+            policy_obj = load_policy(args.policy)
+        except (FileNotFoundError, ValueError) as exc:
+            print(f"[ERROR] {exc}", file=sys.stderr)
+            return 2
 
     try:
         parse_result = parse_inputs(args.inputs)
@@ -87,6 +114,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         tool_version=__version__,
     )
 
+    if policy_obj is not None:
+        apply_policy(norm.payload, policy_obj)
+
     for notice in norm.dedup_notices:
         print(notice, file=sys.stderr)
 
@@ -94,7 +124,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     write_html_report(norm.payload, out_path)
 
     meta = norm.payload["meta"]
-    print(format_summary(meta["stats"], meta["rejected"]), file=sys.stderr)
+    print(format_summary(meta["stats"], meta["rejected"], meta.get("policy")), file=sys.stderr)
     print(f"Report written to: {out_path.resolve()}", file=sys.stderr)
 
     if args.strict and meta["stats"]["rejectedCount"] > 0:

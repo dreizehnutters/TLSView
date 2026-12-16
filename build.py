@@ -32,6 +32,9 @@ def build_bundle(output_path: Path = DIST_PATH) -> Path:
     normalizer_src = strip_future_and_relative_imports(
         (SRC_DIR / "cli" / "normalizer.py").read_text(encoding="utf-8")
     )
+    policy_src = strip_future_and_relative_imports(
+        (SRC_DIR / "cli" / "policy.py").read_text(encoding="utf-8")
+    )
     builder_src = strip_future_and_relative_imports(
         (SRC_DIR / "cli" / "builder.py").read_text(encoding="utf-8")
     )
@@ -77,6 +80,9 @@ EMBEDDED_APP_JS = {app_js!r}
 
 # === normalizer.py ===
 {normalizer_src}
+
+# === policy.py ===
+{policy_src}
 
 # === builder.py ===
 {builder_src}

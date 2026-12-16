@@ -1,0 +1,112 @@
+{
+  "name": "BSI TR-02102-2",
+  "version": "2025-01",
+  "description": "German Federal Office for Information Security (BSI) Technical Guideline TR-02102-2: Cryptographic Mechanisms — Use of Transport Layer Security (TLS). Requires TLS 1.2/1.3 with Perfect Forward Secrecy (ECDHE/DHE), AES-GCM/CCM or SHA-256/384 MACs, approved NIST/Brainpool curves, and RSA >= 3072-bit recommended (>= 2048-bit floor) / ECDSA >= 256-bit.",
+  "protocols": {
+    "allowed": ["TLS1_2", "TLS1_3"],
+    "forbidden": ["SSLv2", "SSLv3", "TLS1", "TLS1_1"],
+    "requiredAny": ["TLS1_2", "TLS1_3"],
+    "forbiddenSeverity": {
+      "SSLv2": "CRITICAL",
+      "SSLv3": "HIGH",
+      "TLS1": "HIGH",
+      "TLS1_1": "HIGH"
+    },
+    "missingRequiredSeverity": "HIGH"
+  },
+  "ciphers": {
+    "allowed": [
+      "TLS_AES_128_GCM_SHA256",
+      "TLS_AES_256_GCM_SHA384",
+      "TLS_AES_128_CCM_SHA256",
+      "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256",
+      "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384",
+      "TLS_ECDHE_ECDSA_WITH_AES_128_CCM",
+      "TLS_ECDHE_ECDSA_WITH_AES_256_CCM",
+      "TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256",
+      "TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA384",
+      "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
+      "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",
+      "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256",
+      "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA384",
+      "TLS_DHE_RSA_WITH_AES_128_GCM_SHA256",
+      "TLS_DHE_RSA_WITH_AES_256_GCM_SHA384",
+      "TLS_DHE_RSA_WITH_AES_128_CCM",
+      "TLS_DHE_RSA_WITH_AES_256_CCM",
+      "TLS_DHE_RSA_WITH_AES_128_CBC_SHA256",
+      "TLS_DHE_RSA_WITH_AES_256_CBC_SHA384",
+      "ECDHE-ECDSA-AES128-GCM-SHA256",
+      "ECDHE-ECDSA-AES256-GCM-SHA384",
+      "ECDHE-ECDSA-AES128-CCM",
+      "ECDHE-ECDSA-AES256-CCM",
+      "ECDHE-ECDSA-AES128-SHA256",
+      "ECDHE-ECDSA-AES256-SHA384",
+      "ECDHE-RSA-AES128-GCM-SHA256",
+      "ECDHE-RSA-AES256-GCM-SHA384",
+      "ECDHE-RSA-AES128-SHA256",
+      "ECDHE-RSA-AES256-SHA384",
+      "DHE-RSA-AES128-GCM-SHA256",
+      "DHE-RSA-AES256-GCM-SHA384",
+      "DHE-RSA-AES128-CCM",
+      "DHE-RSA-AES256-CCM",
+      "DHE-RSA-AES128-SHA256",
+      "DHE-RSA-AES256-SHA384"
+    ],
+    "forbiddenPatterns": [
+      "*NULL*",
+      "*EXPORT*",
+      "*DES*",
+      "*RC4*",
+      "*MD5*",
+      "*ANON*",
+      "*AECDH*",
+      "*ADH*",
+      "*CAMELLIA*",
+      "*SEED*",
+      "*IDEA*",
+      "*ARIA*",
+      "*CHACHA20*",
+      "*-SHA"
+    ],
+    "forbiddenCategories": {
+      "cipherlist_NULL": "CRITICAL",
+      "cipherlist_aNULL": "CRITICAL",
+      "cipherlist_EXPORT": "CRITICAL",
+      "cipherlist_LOW": "HIGH",
+      "cipherlist_3DES_IDEA": "HIGH",
+      "cipherlist_OBSOLETED": "MEDIUM",
+      "cipherlist_STRONG_NOFS": "MEDIUM"
+    },
+    "requireForwardSecrecy": true,
+    "nonCompliantSeverity": "MEDIUM"
+  },
+  "curves": {
+    "allowed": [
+      "prime256v1",
+      "secp256r1",
+      "P-256",
+      "secp384r1",
+      "P-384",
+      "secp521r1",
+      "P-521",
+      "brainpoolP256r1",
+      "brainpoolP384r1",
+      "brainpoolP512r1"
+    ],
+    "nonCompliantSeverity": "LOW"
+  },
+  "certificates": {
+    "minRsaBits": 2048,
+    "recommendedRsaBits": 3072,
+    "minEcBits": 256,
+    "minDsaBits": 2048,
+    "forbiddenSignatureAlgorithms": ["MD2", "MD4", "MD5", "SHA1", "SHA-1"],
+    "allowExpired": false,
+    "expiringWarningDays": 30,
+    "weakKeySeverity": "HIGH",
+    "belowRecommendedKeySeverity": "LOW",
+    "weakSignatureSeverity": "HIGH",
+    "expiredSeverity": "CRITICAL",
+    "expiringSeverity": "MEDIUM"
+  }
+}

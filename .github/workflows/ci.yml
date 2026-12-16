@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.10", "3.11", "3.12"]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Run unit tests
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Validate frontend JavaScript syntax
+        run: node --check src/web/app.js
+
+      - name: Verify standalone bundle is up to date
+        run: |
+          python3 build.py
+          git diff --exit-code dist/tlsview.py
+
+      - name: Smoke test CLI (default and BSI TR-02102-2 policy)
+        run: |
+          python3 tlsview.py tests/fixtures/ -o /tmp/tlsview-default.html
+          python3 tlsview.py tests/fixtures/ --policy policies/bsi-tr-02102-2.json -o /tmp/tlsview-bsi.html
+          python3 dist/tlsview.py tests/fixtures/ --policy policies/bsi-tr-02102-2.json -o /tmp/tlsview-bundle-bsi.html

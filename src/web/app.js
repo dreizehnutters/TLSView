@@ -88,6 +88,11 @@
     security_headers: "HTTP Security Headers",
     HTTP_status_code: "HTTP Status Code",
     HTTP_clock_skew: "HTTP Clock Skew",
+    policy_required_protocol: "Policy: Missing Required Protocol",
+    policy_forward_secrecy: "Policy: Forward Secrecy (PFS) Required",
+    policy_unapproved_ciphers: "Policy: Unapproved Cipher Suites Offered",
+    policy_unapproved_curves: "Policy: Unapproved Elliptic Curves Offered",
+    policy_cert_key_recommended: "Policy: Key Size Below Recommended Minimum",
   };
 
   const CORE_MATRIX_VULNS = [
@@ -335,11 +340,13 @@
             severityRank: SEV_RANK[f.severity] ?? 0,
             cves: new Set(),
             cwes: new Set(),
+            policyNotes: new Set(),
             occurrences: [],
             targetKeys: new Set(),
           };
           groupMap.set(groupKey, grp);
         }
+        if (f.policyNote) grp.policyNotes.add(f.policyNote);
         const r = SEV_RANK[f.severity] ?? 0;
         if (r > grp.severityRank) {
           grp.severityRank = r;
@@ -367,6 +374,7 @@
       ...g,
       cves: Array.from(g.cves),
       cwes: Array.from(g.cwes),
+      policyNotes: Array.from(g.policyNotes),
       affectedCount: g.targetKeys.size,
     }));
 
@@ -501,6 +509,15 @@
     lines.push(`# ${meta.title || "TLSView Report"}`);
     lines.push("");
     lines.push(`- **Generated:** ${meta.generatedAt || ""}`);
+    lines.push(
+      `- **Evaluation Policy:** ${
+        meta.policy
+          ? `${meta.policy.name}${meta.policy.version ? ` (${meta.policy.version})` : ""} — ${
+              meta.policy.compliantTargets
+            } pass / ${meta.policy.nonCompliantTargets} fail`
+          : "Default (testssl.sh)"
+      }`
+    );
     lines.push(`- **Targets in View:** ${ctx.targetViews.length} / ${ctx.allTargetsCount}`);
     lines.push(`- **Internal Network Noise Filter:** ${state.noiseFilter ? `ON (${ctx.totalMuted} muted)` : "OFF"}`);
     if (state.search.trim()) lines.push(`- **Active Search Filter:** \`${state.search.trim()}\``);
@@ -592,6 +609,7 @@
   }
 
   function exportCsvTargets(ctx) {
+    const hasPolicy = Boolean(state.data.meta && state.data.meta.policy);
     const header = [
       "host_port",
       "host",
@@ -600,6 +618,7 @@
       "service",
       "grade",
       "ca_trust_cap",
+      ...(hasPolicy ? ["policy_status", "policy_violations"] : []),
       "worst_severity",
       "protocols",
       "cert_cn",
@@ -625,6 +644,7 @@
           t.service,
           t.grade || "",
           t.gradeCappedByInternalTrust ? "yes" : "no",
+          ...(hasPolicy ? [t.policyStatus || "", t.policyViolations ?? 0] : []),
           tv.worstSeverity,
           offered,
           cert.cn || "",
@@ -680,9 +700,20 @@
     document.title = meta.title || "TLSView Report";
 
     const genDate = meta.generatedAt ? meta.generatedAt.replace("T", " ").replace("Z", " UTC") : "";
+    const polText = meta.policy
+      ? ` · Policy: ${meta.policy.name}${meta.policy.version ? ` ${meta.policy.version}` : ""}`
+      : "";
     subEl.textContent = `${stats.targetsAccepted ?? 0} targets · ${stats.filesScanned ?? 0} files scanned${
       stats.duplicatesSkipped ? ` · ${stats.duplicatesSkipped} deduped` : ""
-    }${genDate ? ` · ${genDate}` : ""}`;
+    }${polText}${genDate ? ` · ${genDate}` : ""}`;
+
+    const policyBtn = document.getElementById("btn-policy");
+    if (meta.policy && policyBtn) {
+      document.getElementById("policy-btn-label").textContent = `Policy: ${meta.policy.name}`;
+      policyBtn.classList.remove("hidden");
+    } else if (policyBtn) {
+      policyBtn.classList.add("hidden");
+    }
 
     const badge = document.getElementById("rejected-badge");
     const rejCount = stats.rejectedCount || 0;
@@ -701,6 +732,15 @@
   function renderKpis(ctx) {
     const total = ctx.targetViews.length;
     const uniqueIps = new Set(ctx.targetViews.map((tv) => tv.target.ip).filter(Boolean)).size;
+    const hasPolicy = Boolean(state.data.meta && state.data.meta.policy);
+    let policyPass = 0;
+    let policyFail = 0;
+    if (hasPolicy) {
+      for (const tv of ctx.targetViews) {
+        if (tv.target.policyStatus === "PASS") policyPass += 1;
+        else if (tv.target.policyStatus === "FAIL") policyFail += 1;
+      }
+    }
 
     let critCount = 0;
     let highCount = 0;
@@ -774,7 +814,11 @@
         <div class="kpi-sub">
           <span>${uniqueIps} unique IP${uniqueIps === 1 ? "" : "s"}</span>
           <span>·</span>
-          <span>${ctx.certEntries.length} unique cert${ctx.certEntries.length === 1 ? "" : "s"}</span>
+          ${
+            hasPolicy
+              ? `<span><strong>${policyPass}</strong> pass · <strong>${policyFail}</strong> fail</span>`
+              : `<span>${ctx.certEntries.length} unique cert${ctx.certEntries.length === 1 ? "" : "s"}</span>`
+          }
         </div>
       </div>
 
@@ -902,8 +946,14 @@
               <span class="badge badge-${esc(g.severity)}">${esc(g.severity)}</span>
             </td>
             <td>
-              <div class="finding-name">${esc(g.name)}</div>
-              <div class="finding-id-sub">${esc(g.baseId)}</div>
+              <div class="finding-name">${esc(g.name)}${
+          g.policyNotes && g.policyNotes.length
+            ? `<span class="policy-tag" title="${esc(g.policyNotes.join(" | "))}">POLICY</span>`
+            : ""
+        }</div>
+              <div class="finding-id-sub">${esc(g.baseId)}${
+          g.policyNotes && g.policyNotes.length ? ` · ${esc(g.policyNotes[0])}` : ""
+        }</div>
             </td>
             <td><span class="tag-cat">${esc(g.section)}</span></td>
             <td>${cveCweHtml}</td>
@@ -1053,6 +1103,7 @@
 
   function renderTargetsView(ctx) {
     const list = [...ctx.targetViews];
+    const hasPolicy = Boolean(state.data.meta && state.data.meta.policy);
     const { col, dir } = state.targetSort;
     const mult = dir === "asc" ? 1 : -1;
 
@@ -1069,6 +1120,7 @@
       else if (col === "ip") cmp = (a.target.ip || "").localeCompare(b.target.ip || "");
       else if (col === "service") cmp = (a.target.service || "").localeCompare(b.target.service || "");
       else if (col === "grade") cmp = gradeRank(a.target.grade) - gradeRank(b.target.grade);
+      else if (col === "policy") cmp = (a.target.policyViolations || 0) - (b.target.policyViolations || 0);
       else if (col === "worstSeverity")
         cmp = (SEV_RANK[a.worstSeverity] ?? 0) - (SEV_RANK[b.worstSeverity] ?? 0);
       else if (col === "certExpiry") {
@@ -1084,9 +1136,10 @@
     const sortIcon = (c) =>
       col === c ? `<span class="sort-indicator">${dir === "asc" ? "▲" : "▼"}</span>` : "";
 
+    const colSpan = hasPolicy ? 9 : 8;
     let rowsHtml = "";
     if (list.length === 0) {
-      rowsHtml = `<tr><td colspan="8"><div class="empty-state"><strong>No targets match your current filters</strong></div></td></tr>`;
+      rowsHtml = `<tr><td colspan="${colSpan}"><div class="empty-state"><strong>No targets match your current filters</strong></div></td></tr>`;
     } else {
       for (const tv of list) {
         const t = tv.target;
@@ -1097,6 +1150,14 @@
               )}">CA cap</span>`
             : "";
 
+        const policyCell = hasPolicy
+          ? `<td>${
+              t.policyStatus === "PASS"
+                ? `<span class="badge badge-OK">PASS</span>`
+                : `<span class="badge badge-CRITICAL">FAIL (${t.policyViolations || 0})</span>`
+            }</td>`
+          : "";
+
         rowsHtml += `
           <tr class="clickable-row" data-open-target="${esc(t.key)}">
             <td class="mono"><strong>${esc(t.key)}</strong></td>
@@ -1105,6 +1166,7 @@
             <td>
               <span class="grade-pill ${getGradeClass(t.grade)}">${esc(t.grade || "N/A")}</span>${caCapBadge}
             </td>
+            ${policyCell}
             <td><span class="badge badge-${esc(tv.worstSeverity)}">${esc(tv.worstSeverity)}</span></td>
             <td>${renderProtocolPills(t.protocols)}</td>
             <td>${renderCertExpiryCell(t)}</td>
@@ -1130,6 +1192,7 @@
               <th class="sortable" data-tsort="ip">IP${sortIcon("ip")}</th>
               <th class="sortable" data-tsort="service">Service${sortIcon("service")}</th>
               <th class="sortable" data-tsort="grade">Grade${sortIcon("grade")}</th>
+              ${hasPolicy ? `<th class="sortable" data-tsort="policy">Policy${sortIcon("policy")}</th>` : ""}
               <th class="sortable" data-tsort="worstSeverity">Worst Severity${sortIcon("worstSeverity")}</th>
               <th>Protocols</th>
               <th class="sortable" data-tsort="certExpiry">Cert Expiry${sortIcon("certExpiry")}</th>
@@ -1557,10 +1620,18 @@
         : visibleDrawerFindings
             .map((f) => {
               const muted = state.noiseFilter && isNoisyFinding(f, target);
+              const overrideSub =
+                f.originalSeverity && f.originalSeverity !== f.severity
+                  ? `<div class="finding-id-sub">was ${esc(f.originalSeverity)}</div>`
+                  : "";
+              const policySub = f.policyNote
+                ? `<div class="finding-id-sub" style="color:var(--accent)">${esc(f.policyNote)}</div>`
+                : "";
               return `
                 <tr>
                   <td>
                     <span class="badge badge-${esc(f.severity)}">${esc(f.severity)}</span>
+                    ${overrideSub}
                     ${muted ? `<span class="badge badge-MUTED" style="margin-top:3px">MUTED</span>` : ""}
                   </td>
                   <td>
@@ -1568,6 +1639,7 @@
                     <div class="finding-id-sub">${esc(f.section)}${
                 f.cve ? ` · ${esc(f.cve)}` : ""
               }${f.cwe ? ` · ${esc(f.cwe)}` : ""}</div>
+                    ${policySub}
                   </td>
                   <td class="mono">${esc(f.finding)}</td>
                 </tr>
@@ -1662,6 +1734,55 @@
       ${rejRows}
     `;
     openModal("Ingestion Notes", html);
+  }
+
+  function showPolicyModal() {
+    const pol = state.data.meta && state.data.meta.policy;
+    if (!pol) return;
+    const r = pol.rules || {};
+    const protos = r.protocols || {};
+    const ciphers = r.ciphers || {};
+    const certs = r.certificates || {};
+    const curves = r.curves || {};
+
+    const tagList = (arr) =>
+      arr && arr.length
+        ? `<div class="pill-group">${arr.map((x) => `<span class="cve-tag">${esc(x)}</span>`).join("")}</div>`
+        : `<span style="color:var(--text-muted)">—</span>`;
+
+    const html = `
+      <div class="stat-grid-mini">
+        <div class="stat-mini"><strong>${esc(pol.name)}</strong><span>Policy Name</span></div>
+        <div class="stat-mini"><strong>${esc(pol.version || "custom")}</strong><span>Version</span></div>
+        <div class="stat-mini"><strong style="color:var(--sev-ok-fg)">${pol.compliantTargets ?? 0}</strong><span>Compliant Targets</span></div>
+        <div class="stat-mini"><strong style="color:var(--sev-critical-fg)">${pol.nonCompliantTargets ?? 0}</strong><span>Non-Compliant</span></div>
+      </div>
+      ${pol.description ? `<p style="color:var(--text-secondary);margin-top:0">${esc(pol.description)}</p>` : ""}
+      <h4 style="margin:12px 0 6px">Allowed Protocols</h4>
+      ${tagList(protos.allowed)}
+      <h4 style="margin:12px 0 6px">Forbidden Protocols</h4>
+      ${tagList(protos.forbidden)}
+      <h4 style="margin:12px 0 6px">Cipher Controls</h4>
+      <p style="margin:0 0 6px;font-size:12px;color:var(--text-secondary)">
+        Require Forward Secrecy (PFS): <strong>${ciphers.requireForwardSecrecy ? "Yes" : "No"}</strong> ·
+        Approved allowlist entries: <strong>${(ciphers.allowed || []).length}</strong> ·
+        Forbidden patterns: <strong>${(ciphers.forbiddenPatterns || []).length}</strong>
+      </p>
+      ${tagList(Object.keys(ciphers.forbiddenCategories || {}))}
+      <h4 style="margin:12px 0 6px">Certificate Requirements</h4>
+      <div class="pill-group">
+        ${certs.minRsaBits ? `<span class="cve-tag">RSA min ${certs.minRsaBits}b</span>` : ""}
+        ${certs.recommendedRsaBits ? `<span class="cve-tag">RSA rec ${certs.recommendedRsaBits}b</span>` : ""}
+        ${certs.minEcBits ? `<span class="cve-tag">EC min ${certs.minEcBits}b</span>` : ""}
+        ${(certs.forbiddenSignatureAlgorithms || []).map((s) => `<span class="cve-tag">No ${esc(s)}</span>`).join("")}
+      </div>
+      ${
+        curves.allowed && curves.allowed.length
+          ? `<h4 style="margin:12px 0 6px">Allowed Curves</h4>${tagList(curves.allowed)}`
+          : ""
+      }
+    `;
+    openModal(`Compliance Policy: ${pol.name}`, html);
   }
 
   function showNoiseRulesModal() {
@@ -1788,6 +1909,8 @@
     });
 
     // Info buttons
+    const policyBtn = document.getElementById("btn-policy");
+    if (policyBtn) policyBtn.addEventListener("click", showPolicyModal);
     document.getElementById("btn-ingestion").addEventListener("click", showIngestionModal);
     document.getElementById("btn-noise-info").addEventListener("click", showNoiseRulesModal);
     document.getElementById("btn-modal-close").addEventListener("click", closeModal);
