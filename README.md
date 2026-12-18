@@ -86,3 +86,10 @@ python3 -m unittest discover -s tests -v
 ## License
 
 Released under the [MIT License](LICENSE).
+
+---
+
+### Part of the Toolkit
+* **Upstream:** Standalone `testssl.sh` or [vide](https://github.com/dreizehnutters/vide) (`-el` JSONL output)
+* **This tool:** Zero-dependency, offline `testssl.sh` HTML report generator with BSI/Mozilla/PCI compliance policies.
+* **Sibling viewers:** [NmapView](https://github.com/dreizehnutters/NmapView) (offline Nmap XML HTML report)
