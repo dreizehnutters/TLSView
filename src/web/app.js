@@ -2474,6 +2474,65 @@
     );
   }
 
+  const VIEW_TITLES = {
+    issues: "Report Issues",
+    findings: "Raw testssl.sh Findings",
+    targets: "Target & Socket Inventory",
+    certs: "Certificate & PKI Inventory",
+    matrix: "Protocol & Vulnerability Matrix",
+  };
+
+  function showAboutModal() {
+    const meta = state.data.meta || {};
+    const isDark = (document.documentElement.getAttribute("data-theme") || "light") === "dark";
+    const isDense = document.body.classList.contains("report-density-dense");
+    openModal(
+      "TLSView — Settings & About",
+      `
+      <div class="report-settings-list" style="margin-bottom:1rem">
+        <div class="report-setting-item">
+          <div class="report-setting-copy">
+            <span class="report-setting-name">Dark Mode</span>
+            <span class="report-setting-desc">Switch tables, surfaces, and badges to the GitHub-dark palette.</span>
+          </div>
+          <button type="button" class="btn btn-sm btn-light" data-about-action="toggle-theme">${
+            isDark ? "Switch to Light" : "Switch to Dark"
+          }</button>
+        </div>
+        <div class="report-setting-item">
+          <div class="report-setting-copy">
+            <span class="report-setting-name">Table Density</span>
+            <span class="report-setting-desc">Choose comfortable spacing or compact high-density rows.</span>
+          </div>
+          <div class="btn-group">
+            <button type="button" class="btn btn-sm btn-light${!isDense ? " active" : ""}" data-about-density="comfortable">Comfortable</button>
+            <button type="button" class="btn btn-sm btn-light${isDense ? " active" : ""}" data-about-density="dense">Dense</button>
+          </div>
+        </div>
+        <div class="report-setting-item">
+          <div class="report-setting-copy">
+            <span class="report-setting-name">Noise Filter Rules</span>
+            <span class="report-setting-desc">Active preset: <strong>${esc(state.noisePreset)}</strong>. Customize muted internal/external rules.</span>
+          </div>
+          <button type="button" class="btn btn-sm btn-light" data-about-action="open-noise">Customize…</button>
+        </div>
+      </div>
+      <div style="border-top:1px solid var(--report-border);padding-top:0.85rem">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:0.5rem;margin-bottom:0.4rem">
+          <strong>TLSView v${esc(meta.toolVersion || "0.1.0")}</strong>
+          <span class="report-license-badge">MIT</span>
+        </div>
+        <p style="margin:0 0 0.45rem;color:var(--text-secondary)">
+          Offline-first single-file HTML analysis &amp; reporting dashboard for <code>testssl.sh</code> scans — part of the NmapView pentest reporting ecosystem. All analysis stays local.
+        </p>
+        <p style="margin:0;color:var(--report-muted);font-size:0.78rem">
+          Tip: Press <kbd>/</kbd> to focus global search · Press <kbd>Esc</kbd> to close drawers or dialogs.
+        </p>
+      </div>
+    `
+    );
+  }
+
   function showNoiseRulesModal() {
     const groups = ["Trust & PKI", "Web & DNS"];
     const sectionsHtml = groups
@@ -2538,6 +2597,11 @@
       btn.setAttribute("aria-selected", isAct ? "true" : "false");
     });
 
+    const secTitleEl = document.getElementById("active-section-title");
+    if (secTitleEl) {
+      secTitleEl.textContent = VIEW_TITLES[state.view] || "Report";
+    }
+
     renderKpis(ctx);
 
     const viewEl = document.getElementById("view-container");
@@ -2567,6 +2631,18 @@
     } catch (_) {}
   }
 
+  function applyDensity(mode) {
+    const dense = mode === "dense";
+    document.body.classList.toggle("report-density-dense", dense);
+    document.body.classList.toggle("report-density-comfortable", !dense);
+    document.querySelectorAll("[data-density]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.density === (dense ? "dense" : "comfortable"));
+    });
+    try {
+      localStorage.setItem("tlsview-density", dense ? "dense" : "comfortable");
+    } catch (_) {}
+  }
+
   function setNoisePreset(preset) {
     state.noisePreset = preset;
     state.activeNoiseRules = rulesForPreset(preset);
@@ -2585,6 +2661,34 @@
       const curr = document.documentElement.getAttribute("data-theme") || "light";
       applyTheme(curr === "light" ? "dark" : "light");
     });
+
+    // Density toggle (Comfortable / Dense) matching NmapView
+    let initialDensity = "comfortable";
+    try {
+      const savedDensity = localStorage.getItem("tlsview-density");
+      if (savedDensity === "dense" || savedDensity === "comfortable") initialDensity = savedDensity;
+    } catch (_) {}
+    applyDensity(initialDensity);
+    document.querySelectorAll("[data-density]").forEach((btn) => {
+      btn.addEventListener("click", () => applyDensity(btn.dataset.density));
+    });
+
+    // Floating Back-to-Top button
+    const btt = document.getElementById("btn-back-to-top");
+    if (btt && typeof window.addEventListener === "function") {
+      window.addEventListener(
+        "scroll",
+        () => {
+          btt.classList.toggle("is-visible", (window.scrollY || 0) > 260);
+        },
+        { passive: true }
+      );
+      btt.addEventListener("click", () => {
+        if (typeof window.scrollTo === "function") {
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        }
+      });
+    }
 
     const searchInput = document.getElementById("global-search");
     const clearBtn = document.getElementById("btn-clear-search");
@@ -2637,11 +2741,31 @@
     });
     modalBody.addEventListener("click", (e) => {
       const pbtn = e.target.closest("[data-modal-preset]");
-      if (!pbtn) return;
-      setNoisePreset(pbtn.dataset.modalPreset);
-      showNoiseRulesModal();
+      if (pbtn) {
+        setNoisePreset(pbtn.dataset.modalPreset);
+        showNoiseRulesModal();
+        return;
+      }
+      const aboutAct = e.target.closest("[data-about-action]");
+      if (aboutAct) {
+        if (aboutAct.dataset.aboutAction === "toggle-theme") {
+          const curr = document.documentElement.getAttribute("data-theme") || "light";
+          applyTheme(curr === "light" ? "dark" : "light");
+          showAboutModal();
+        } else if (aboutAct.dataset.aboutAction === "open-noise") {
+          showNoiseRulesModal();
+        }
+        return;
+      }
+      const aboutDen = e.target.closest("[data-about-density]");
+      if (aboutDen) {
+        applyDensity(aboutDen.dataset.aboutDensity);
+        showAboutModal();
+      }
     });
 
+    const aboutBtn = document.getElementById("btn-about");
+    if (aboutBtn) aboutBtn.addEventListener("click", showAboutModal);
     const policyBtn = document.getElementById("btn-policy");
     if (policyBtn) policyBtn.addEventListener("click", showPolicyModal);
     document.getElementById("btn-ingestion").addEventListener("click", showIngestionModal);

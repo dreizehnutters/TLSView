@@ -3,125 +3,164 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none';">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23f7f9fb'/%3E%3Cpath d='M32 13 L48 19 V31 C48 41.5 41 49 32 52 C23 49 16 41.5 16 31 V19 Z' fill='none' stroke='%2324313d' stroke-width='5' stroke-linejoin='round'/%3E%3Cpath d='M25 32 L30 37 L40 26' fill='none' stroke='%2324313d' stroke-width='5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
   <title>{{TITLE}}</title>
   <style>
 /* {{STYLES}} */
   </style>
 </head>
-<body>
-  <div id="app" class="app-shell">
-    <header class="topbar">
-      <div class="topbar-left">
-        <div class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
-            <path d="M9 12l2 2 4-4"/>
-          </svg>
-        </div>
-        <div class="brand-text">
-          <h1 id="report-title" class="report-title">{{TITLE}}</h1>
-          <div id="report-subtitle" class="report-subtitle">Loading report…</div>
-        </div>
-      </div>
+<body class="report-density-comfortable">
+  <!-- Fixed translucent NmapView-style navbar -->
+  <nav id="mainNavbar" class="navbar fixed-top no-print" aria-label="Report sections">
+    <div class="container-fluid">
+      <div id="navbarNav">
+        <ul class="navbar-nav me-auto" role="tablist" aria-label="Report Views">
+          <li class="nav-item">
+            <button type="button" class="nav-link tab-btn active" role="tab" aria-selected="true" data-view="issues">
+              Report Issues <span id="tab-count-issues" class="nav-count">0</span>
+            </button>
+          </li>
+          <li class="nav-item">
+            <button type="button" class="nav-link tab-btn" role="tab" aria-selected="false" data-view="findings">
+              Raw Findings <span id="tab-count-findings" class="nav-count">0</span>
+            </button>
+          </li>
+          <li class="nav-item">
+            <button type="button" class="nav-link tab-btn" role="tab" aria-selected="false" data-view="targets">
+              Targets <span id="tab-count-targets" class="nav-count">0</span>
+            </button>
+          </li>
+          <li class="nav-item">
+            <button type="button" class="nav-link tab-btn" role="tab" aria-selected="false" data-view="certs">
+              Certificates <span id="tab-count-certs" class="nav-count">0</span>
+            </button>
+          </li>
+          <li class="nav-item">
+            <button type="button" class="nav-link tab-btn" role="tab" aria-selected="false" data-view="matrix">
+              Protocol &amp; Vuln Matrix
+            </button>
+          </li>
+        </ul>
 
-      <div class="topbar-actions no-print">
-        <button id="btn-policy" class="btn btn-policy hidden" type="button" title="View active compliance policy rules">
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-          <span id="policy-btn-label">Policy</span>
-        </button>
-
-        <button id="btn-ingestion" class="btn btn-ghost" type="button" title="View ingestion summary and rejected scans">
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
-          <span>Ingestion Notes</span>
-          <span id="rejected-badge" class="pill-count hidden">0</span>
-        </button>
-
-        <div class="dropdown" id="export-dropdown">
-          <button id="btn-export-menu" class="btn btn-primary" type="button" aria-haspopup="true" aria-expanded="false">
-            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-            <span>Export</span>
-            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+        <div class="navbar-actions ms-auto">
+          <button id="btn-policy" class="btn btn-sm btn-policy hidden" type="button" title="View active compliance policy rules">
+            <span id="policy-btn-label">Policy</span>
           </button>
-          <div id="export-menu" class="dropdown-menu hidden" role="menu">
-            <div class="dropdown-header">Respects active filters &amp; search</div>
-            <button type="button" class="dropdown-item" data-export="md">
-              <strong>Markdown Report (.md)</strong>
-              <span>Grouped by severity for pentest reports</span>
+
+          <button id="btn-ingestion" class="btn btn-sm btn-light" type="button" title="View ingestion summary and rejected scans">
+            <span>Ingestion</span>
+            <span id="rejected-badge" class="pill-count hidden">0</span>
+          </button>
+
+          <div class="dropdown" id="export-dropdown">
+            <button id="btn-export-menu" class="btn btn-sm btn-primary" type="button" aria-haspopup="true" aria-expanded="false">
+              <span>Export</span>
+              <span class="nv-btn-caret" aria-hidden="true">▾</span>
             </button>
-            <button type="button" class="dropdown-item" data-export="csv-findings">
-              <strong>CSV — Findings (.csv)</strong>
-              <span>Flat target-by-finding table</span>
-            </button>
-            <button type="button" class="dropdown-item" data-export="csv-targets">
-              <strong>CSV — Targets (.csv)</strong>
-              <span>Endpoint summary &amp; cert expiry</span>
-            </button>
-            <button type="button" class="dropdown-item" data-export="json">
-              <strong>Normalized JSON (.json)</strong>
-              <span>Clean, LLM-ready filtered dataset</span>
-            </button>
-            <div class="dropdown-sep"></div>
-            <button type="button" class="dropdown-item" data-export="print">
-              <strong>Print / Save PDF</strong>
-              <span>Print-optimized light report layout</span>
-            </button>
+            <div id="export-menu" class="nv-menu hidden" role="menu">
+              <div class="dropdown-header">Respects active filters &amp; search</div>
+              <button type="button" class="nv-menu-item dropdown-item" data-export="md">
+                <strong>Markdown Report (.md)</strong>
+                <span>Executive issues &amp; evidence</span>
+              </button>
+              <button type="button" class="nv-menu-item dropdown-item" data-export="csv-findings">
+                <strong>CSV — Findings (.csv)</strong>
+                <span>Flat target-by-finding table</span>
+              </button>
+              <button type="button" class="nv-menu-item dropdown-item" data-export="csv-targets">
+                <strong>CSV — Targets (.csv)</strong>
+                <span>Endpoint summary &amp; cert expiry</span>
+              </button>
+              <button type="button" class="nv-menu-item dropdown-item" data-export="json">
+                <strong>Normalized JSON (.json)</strong>
+                <span>Clean, LLM-ready filtered dataset</span>
+              </button>
+              <div class="nv-menu-divider"></div>
+              <button type="button" class="nv-menu-item dropdown-item" data-export="print">
+                <strong>Print / Save PDF</strong>
+                <span>Client-deliverable print layout</span>
+              </button>
+            </div>
           </div>
+
+          <button id="btn-theme" class="btn btn-sm btn-light btn-icon" type="button" title="Toggle light/dark theme" aria-label="Toggle light/dark theme">
+            <svg id="icon-sun" class="hidden" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+            <svg id="icon-moon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+          </button>
+
+          <button type="button" class="navbar-about-trigger" id="btn-about" title="TLSView settings &amp; about" aria-label="Open TLSView settings and about">
+            <span class="navbar-about-trigger-label">TLSView</span>
+            <svg class="navbar-brand-mark" height="30" width="30" viewBox="0 0 64 64" aria-hidden="true">
+              <rect width="64" height="64" rx="14" fill="#f7f9fb"/>
+              <path class="navbar-brand-mark-stroke" d="M32 13 L48 19 V31 C48 41.5 41 49 32 52 C23 49 16 41.5 16 31 V19 Z" fill="none" stroke="#24313d" stroke-width="5" stroke-linejoin="round"/>
+              <path class="navbar-brand-mark-stroke" d="M25 32 L30 37 L40 26" fill="none" stroke="#24313d" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
         </div>
-
-        <button id="btn-theme" class="btn btn-icon" type="button" title="Toggle light/dark theme" aria-label="Toggle light/dark theme">
-          <svg id="icon-sun" class="hidden" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
-          <svg id="icon-moon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
-        </button>
       </div>
-    </header>
+    </div>
+  </nav>
 
-    <section class="controls-bar no-print">
-      <div class="controls-left">
-        <div class="search-box">
-          <svg class="search-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-          <input id="global-search" type="search" placeholder="Search hosts, IPs, ports, finding IDs, CVEs, cert CNs…  ( / )" autocomplete="off" spellcheck="false">
+  <main id="reportContent" class="container-fluid px-4">
+    <!-- NmapView-style Unified Summary Card -->
+    <section id="summary" class="summary-shell" aria-label="Report Summary">
+      <div class="summary-header">
+        <div class="summary-header-title-group">
+          <h1 id="report-title" class="summary-report-title">{{TITLE}}</h1>
+          <span id="report-subtitle" class="summary-report-meta">Loading report…</span>
+        </div>
+      </div>
+
+      <div id="kpi-strip" class="kpi-grid" aria-label="Summary KPIs"></div>
+
+      <div class="summary-utility-bar no-print">
+        <div class="datatable-search-wrap search-box">
+          <input id="global-search" class="form-control form-control-sm" type="search" placeholder="Search hosts, IPs, rDNS, ports, issues, CVEs, cert CNs…" autocomplete="off" spellcheck="false">
+          <kbd class="datatable-search-kbd" aria-hidden="true">/</kbd>
           <button id="btn-clear-search" class="search-clear hidden" type="button" title="Clear search">&times;</button>
         </div>
 
-        <div class="noise-preset-group" id="noise-preset-group" role="group" aria-label="Noise filter preset">
-          <span class="noise-group-title">Noise:</span>
-          <button type="button" class="preset-btn active" data-noise-preset="internal" title="Internal pentest preset: hides internal CA trust, OCSP, HSTS, CAA, and HTTP noise">Internal</button>
-          <button type="button" class="preset-btn" data-noise-preset="external" title="External pentest preset: keeps CA trust, HSTS, OCSP, and revocation visible; mutes low-signal HTTP/CAA noise">External</button>
-          <button type="button" class="preset-btn" data-noise-preset="off" title="Show all findings with no noise filtering">Off</button>
-          <span id="noise-muted-badge" class="muted-pill">0 muted</span>
-          <button id="btn-noise-info" class="btn-micro-info" type="button" title="Customize individual noise filter rules">&#9881;</button>
+        <div class="utility-right">
+          <div class="noise-preset-group" id="noise-preset-group" role="group" aria-label="Noise filter preset">
+            <span class="noise-group-title">Noise:</span>
+            <button type="button" class="preset-btn active" data-noise-preset="internal" title="Internal pentest preset: hides internal CA trust, OCSP, HSTS, CAA, and HTTP noise">Internal</button>
+            <button type="button" class="preset-btn" data-noise-preset="external" title="External pentest preset: keeps CA trust, HSTS, OCSP, and revocation visible; mutes low-signal HTTP/CAA noise">External</button>
+            <button type="button" class="preset-btn" data-noise-preset="off" title="Show all findings with no noise filtering">Off</button>
+            <span id="noise-muted-badge" class="muted-pill">0 muted</span>
+            <button id="btn-noise-info" class="btn-micro-info" type="button" title="Customize individual noise filter rules">&#9881;</button>
+          </div>
+
+          <div class="density-controls">
+            <span class="density-controls-label">Density</span>
+            <div class="btn-group btn-group-sm" role="group" aria-label="Table density">
+              <button type="button" class="btn btn-sm btn-light active" data-density="comfortable">Comfortable</button>
+              <button type="button" class="btn btn-sm btn-light" data-density="dense">Dense</button>
+            </div>
+          </div>
         </div>
       </div>
-
-      <nav class="view-tabs" role="tablist" aria-label="Report Views">
-        <button class="tab-btn active" role="tab" aria-selected="true" data-view="issues">
-          Report Issues <span id="tab-count-issues" class="tab-count">0</span>
-        </button>
-        <button class="tab-btn" role="tab" aria-selected="false" data-view="findings">
-          Raw Findings <span id="tab-count-findings" class="tab-count">0</span>
-        </button>
-        <button class="tab-btn" role="tab" aria-selected="false" data-view="targets">
-          Targets <span id="tab-count-targets" class="tab-count">0</span>
-        </button>
-        <button class="tab-btn" role="tab" aria-selected="false" data-view="certs">
-          Certificates <span id="tab-count-certs" class="tab-count">0</span>
-        </button>
-        <button class="tab-btn" role="tab" aria-selected="false" data-view="matrix">
-          Protocol &amp; Vuln Matrix
-        </button>
-      </nav>
     </section>
 
-    <main class="main-content">
-      <section id="kpi-strip" class="kpi-grid" aria-label="Summary KPIs"></section>
-      <section id="view-container" class="view-panel"></section>
-    </main>
+    <!-- Active View Section with NmapView Gradient Divider Heading -->
+    <section class="report-section">
+      <div class="section-header">
+        <h2 class="section-heading"><span id="active-section-title" class="section-heading-title">Report Issues</span></h2>
+      </div>
+      <div id="view-container" class="nv-table-container"></div>
+    </section>
+  </main>
 
-    <footer class="footer">
-      <span>Generated by <strong>TLSView</strong> (offline single-file report)</span>
-      <span id="footer-meta"></span>
-    </footer>
-  </div>
+  <footer class="report-footer">
+    <div class="container-fluid px-4">
+      <p class="report-footer-text mb-0">
+        <strong>TLSView</strong> · <span id="footer-meta"></span> · Offline Single-File Report
+      </p>
+    </div>
+  </footer>
+
+  <button id="btn-back-to-top" class="back-to-top-button no-print" type="button" aria-label="Back to top">↑ Top</button>
 
   <!-- Target Detail Drawer -->
   <div id="drawer-backdrop" class="backdrop hidden no-print"></div>
@@ -132,21 +171,21 @@
         <div id="drawer-subtitle" class="drawer-subtitle"></div>
       </div>
       <div class="drawer-header-actions">
-        <button id="btn-drawer-copy-md" class="btn btn-sm btn-ghost" type="button">Copy MD</button>
-        <button id="btn-drawer-close" class="btn btn-icon" type="button" aria-label="Close drawer">&times;</button>
+        <button id="btn-drawer-copy-md" class="btn btn-sm btn-outline-secondary" type="button">Copy MD</button>
+        <button id="btn-drawer-close" class="btn-close" type="button" aria-label="Close drawer"></button>
       </div>
     </div>
     <div id="drawer-body" class="drawer-body"></div>
   </aside>
 
-  <!-- Generic Modal (Ingestion Notes / Noise Filter Rules) -->
+  <!-- NmapView-style Modal Dialog (Settings & About / Ingestion Notes / Policy / Noise Rules) -->
   <div id="modal-backdrop" class="backdrop hidden no-print"></div>
-  <div id="modal-dialog" class="modal hidden no-print" role="dialog" aria-modal="true" aria-labelledby="modal-title">
-    <div class="modal-header">
-      <h2 id="modal-title" class="modal-title"></h2>
-      <button id="btn-modal-close" class="btn btn-icon" type="button" aria-label="Close modal">&times;</button>
+  <div id="modal-dialog" class="report-dialog hidden no-print" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="report-dialog-header">
+      <h2 id="modal-title" class="report-dialog-title"></h2>
+      <button id="btn-modal-close" class="btn-close" type="button" aria-label="Close modal"></button>
     </div>
-    <div id="modal-body" class="modal-body"></div>
+    <div id="modal-body" class="report-dialog-body"></div>
   </div>
 
   <!-- Toast notifications -->
