@@ -10,6 +10,7 @@ from typing import Optional, Sequence
 
 from src import __version__
 from src.cli.builder import write_html_report
+from src.cli.issues import attach_report_issues
 from src.cli.normalizer import apply_client_safe_mode, normalize_scan_results
 from src.cli.parser import parse_inputs
 from src.cli.policy import apply_policy, load_policy
@@ -131,6 +132,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     if policy_obj is not None:
         apply_policy(norm.payload, policy_obj)
+
+    attach_report_issues(norm.payload)
 
     # Capture full operator stats for stderr before any --client-mode redaction
     raw_stats = dict(norm.payload["meta"]["stats"])

@@ -158,7 +158,11 @@
 
   const state = {
     data: null,
-    view: "findings",
+    view: "issues",
+    issueSubView: "summary", // "summary" | "matrix"
+    issueCategory: "ALL",
+    showZeroHitIssues: false,
+    hidePerCipherFindings: true,
     search: "",
     noisePreset: "internal",
     activeNoiseRules: rulesForPreset("internal"),
@@ -170,6 +174,8 @@
     targetSort: { col: "worstSeverity", dir: "desc" },
     certFilter: "ALL",
     matrixIssuesOnly: false,
+    expandedIssues: new Set(),
+    selectedIssues: new Set(),
     expandedFindings: new Set(),
     expandedCerts: new Set(),
     selectedFindings: new Set(),
@@ -208,8 +214,12 @@
 
   function targetHasCertIssues(target) {
     return getTargetCerts(target).some(
-      (c) => c.expired || c.expiringSoon || c.weakKey || c.weakSig
+      (c) => c.expired || c.expiringSoon || c.weakKey || c.weakSig || c.longValidity || c.missingSan
     );
+  }
+
+  function isPerCipherFindingId(baseId) {
+    return /^(?:cipher-tls|cipher-ssl|cipher_tls|cipher_ssl)/i.test(String(baseId || ""));
   }
 
   function isNoiseFilterActive() {
@@ -243,6 +253,7 @@
       target.key,
       target.host,
       target.ip,
+      target.rDNS || "",
       String(target.port || ""),
       target.service,
       target.grade || "",
@@ -255,9 +266,16 @@
     if (hay.join(" ").toLowerCase().includes(q)) {
       return { targetHit: true, matchingFindings: null };
     }
+    const catMap = new Map(((state.data.meta && state.data.meta.issueCatalog) || []).map((i) => [i.id, i]));
+    const issueHit = (target.reportIssues || []).some((ri) => {
+      const cat = catMap.get(ri.id) || {};
+      return `${ri.id} ${cat.title || ""} ${cat.category || ""} ${ri.evidence || ""}`
+        .toLowerCase()
+        .includes(q);
+    });
     const matched = target.findings.filter((f) => findingMatchesQuery(f, q));
-    if (matched.length > 0) {
-      return { targetHit: false, matchingFindings: new Set(matched) };
+    if (matched.length > 0 || issueHit) {
+      return { targetHit: issueHit && matched.length === 0, matchingFindings: matched.length > 0 ? new Set(matched) : null };
     }
     return null;
   }
@@ -424,10 +442,89 @@
     }));
 
     const visibleFindingGroups = allFindingGroups.filter((g) => {
+      if (state.hidePerCipherFindings && isPerCipherFindingId(g.baseId)) return false;
       if (!state.selectedSeverities.has(g.severity)) return false;
       if (state.categoryFilter !== "ALL" && g.section !== state.categoryFilter) return false;
       return true;
     });
+
+    // Aggregate standardized pentest Report Issues from catalog + target.reportIssues[]
+    const catalog = (state.data.meta && state.data.meta.issueCatalog) || [];
+    const issueMap = new Map();
+    for (const item of catalog) {
+      issueMap.set(item.id, {
+        ...item,
+        severity: item.defaultSeverity,
+        severityRank: SEV_RANK[item.defaultSeverity] ?? 0,
+        mutedByNoise: Boolean(item.noiseRule && state.activeNoiseRules.has(item.noiseRule)),
+        occurrences: [],
+        targetKeys: new Set(),
+      });
+    }
+    for (const tv of targetViews) {
+      for (const ri of tv.target.reportIssues || []) {
+        let grp = issueMap.get(ri.id);
+        if (!grp) {
+          grp = {
+            id: ri.id,
+            title: ri.id,
+            category: "Other",
+            defaultSeverity: ri.severity || "INFO",
+            noiseRule: null,
+            description: "",
+            severity: ri.severity || "INFO",
+            severityRank: SEV_RANK[ri.severity] ?? 0,
+            mutedByNoise: false,
+            occurrences: [],
+            targetKeys: new Set(),
+          };
+          issueMap.set(ri.id, grp);
+        }
+        const r = SEV_RANK[ri.severity] ?? 0;
+        if (grp.occurrences.length === 0 || r > grp.severityRank) {
+          grp.severityRank = r;
+          grp.severity = ri.severity;
+        }
+        if (!grp.targetKeys.has(tv.target.key)) {
+          grp.targetKeys.add(tv.target.key);
+          grp.occurrences.push({
+            target: tv.target,
+            severity: ri.severity,
+            evidence: ri.evidence || "",
+          });
+        }
+      }
+    }
+
+    const allReportIssues = Array.from(issueMap.values()).map((g) => ({
+      ...g,
+      affectedCount: g.targetKeys.size,
+    }));
+    const mutedReportIssuesCount = allReportIssues.filter(
+      (g) => g.mutedByNoise && g.affectedCount > 0
+    ).length;
+
+    const visibleReportIssues = allReportIssues
+      .filter((g) => {
+        if (g.mutedByNoise) return false;
+        if (!state.showZeroHitIssues && g.affectedCount === 0) return false;
+        if (state.issueCategory !== "ALL" && g.category !== state.issueCategory) return false;
+        if (q) {
+          const hitMeta = `${g.id} ${g.title} ${g.category} ${g.description}`.toLowerCase().includes(q);
+          const hitOcc = g.occurrences.some((o) =>
+            `${o.target.key} ${o.target.ip} ${o.target.rDNS || ""} ${o.evidence}`.toLowerCase().includes(q)
+          );
+          if (!hitMeta && !hitOcc) return false;
+        }
+        return true;
+      })
+      .sort(
+        (a, b) =>
+          (b.affectedCount > 0 ? 1 : 0) - (a.affectedCount > 0 ? 1 : 0) ||
+          b.severityRank - a.severityRank ||
+          b.affectedCount - a.affectedCount ||
+          a.title.localeCompare(b.title)
+      );
 
     function buildCertEntries(tvs) {
       const certMap = new Map();
@@ -458,6 +555,9 @@
       totalMuted,
       allFindingGroups,
       visibleFindingGroups,
+      allReportIssues,
+      visibleReportIssues,
+      mutedReportIssuesCount,
       certEntries: buildCertEntries(targetViews),
     };
   }
@@ -537,6 +637,56 @@
 
   function formatTsvTable(headers, rows) {
     return [headers.map(tsvEscape).join("\t"), ...rows.map((r) => r.map(tsvEscape).join("\t"))].join("\n");
+  }
+
+  function buildReportIssueMarkdown(issue) {
+    const lines = [];
+    lines.push(`### [${issue.severity}] ${issue.title}`);
+    lines.push("");
+    if (issue.description) {
+      lines.push(issue.description);
+      lines.push("");
+    }
+    lines.push(`- **Severity:** ${issue.severity}`);
+    lines.push(`- **Category:** ${issue.category}`);
+    lines.push(`- **Affected Endpoints:** ${issue.affectedCount}`);
+    lines.push("");
+    if (issue.occurrences.length > 0) {
+      lines.push("| Target | IP | rDNS | Evidence |");
+      lines.push("| --- | --- | --- | --- |");
+      for (const occ of issue.occurrences) {
+        lines.push(
+          `| \`${occ.target.key}\` | ${occ.target.ip || "—"} | ${mdEscape(occ.target.rDNS || "—")} | ${mdEscape(occ.evidence)} |`
+        );
+      }
+      lines.push("");
+    }
+    return lines.join("\n");
+  }
+
+  function buildUmbrellaIssuesMarkdown(issues) {
+    const sorted = [...issues].sort(
+      (a, b) => b.severityRank - a.severityRank || b.affectedCount - a.affectedCount
+    );
+    const highestSev = sorted[0] ? sorted[0].severity : "INFO";
+    const uniqueTargets = new Map();
+    for (const iss of sorted) {
+      for (const occ of iss.occurrences) uniqueTargets.set(occ.target.key, occ.target);
+    }
+    const lines = [];
+    lines.push(`## [${highestSev}] TLS Assessment Findings (${sorted.length} issues, ${uniqueTargets.size} unique targets)`);
+    lines.push("");
+    lines.push(
+      formatMarkdownTable(
+        ["Severity", "Issue", "Category", "Affected Targets"],
+        sorted.map((i) => [i.severity, i.title, i.category, String(i.affectedCount)])
+      )
+    );
+    lines.push("");
+    for (const iss of sorted) {
+      lines.push(buildReportIssueMarkdown(iss));
+    }
+    return lines.join("\n");
   }
 
   function buildFindingMarkdown(group) {
@@ -658,6 +808,8 @@
       const c = ce.cert;
       if (state.certFilter === "EXPIRED") return c.expired;
       if (state.certFilter === "EXPIRING") return c.expiringSoon;
+      if (state.certFilter === "LONG_VALIDITY") return c.longValidity;
+      if (state.certFilter === "MISSING_SAN") return c.missingSan;
       if (state.certFilter === "SELF_SIGNED") return c.selfSigned;
       if (state.certFilter === "WEAK_KEY") return c.weakKey;
       if (state.certFilter === "WEAK_SIG") return c.weakSig;
@@ -689,7 +841,30 @@
   function buildViewTableExport(ctx, viewName, fmt) {
     let headers = [];
     let rows = [];
-    if (viewName === "findings") {
+    if (viewName === "issues") {
+      headers = ["Severity", "Issue", "Category", "Affected", "Endpoints"];
+      rows = ctx.visibleReportIssues.map((iss) => [
+        iss.severity,
+        iss.title,
+        iss.category,
+        String(iss.affectedCount),
+        Array.from(iss.targetKeys).join(", ") || "—",
+      ]);
+    } else if (viewName === "issues-matrix") {
+      const activeIssues = ctx.visibleReportIssues.filter((i) => i.affectedCount > 0);
+      headers = ["Target", "IP", "rDNS", ...activeIssues.map((i) => i.title)];
+      rows = ctx.targetViews.map((tv) => {
+        const hitSet = new Set(
+          (tv.target.reportIssues || []).map((ri) => ri.id)
+        );
+        return [
+          tv.target.key,
+          tv.target.ip || "—",
+          tv.target.rDNS || "—",
+          ...activeIssues.map((i) => (hitSet.has(i.id) ? "YES" : "")),
+        ];
+      });
+    } else if (viewName === "findings") {
       const groups = getSortedFindingGroups(ctx);
       headers = ["Severity", "Finding", "ID", "Category", "CVE / CWE", "Affected Targets"];
       rows = groups.map((g) => [
@@ -826,16 +1001,33 @@
     }
     lines.push("");
 
-    const sorted = [...ctx.visibleFindingGroups].sort(
-      (a, b) => b.severityRank - a.severityRank || b.affectedCount - a.affectedCount
-    );
-
-    lines.push("## Detailed Findings");
-    lines.push("");
-    if (sorted.length === 0) {
-      lines.push("_No findings match the current filters._");
+    const activeIssues = ctx.visibleReportIssues.filter((i) => i.affectedCount > 0);
+    if (activeIssues.length > 0) {
+      lines.push("## Executive Issue Summary");
+      lines.push("");
+      lines.push(
+        formatMarkdownTable(
+          ["Severity", "Issue", "Category", "Affected Targets"],
+          activeIssues.map((i) => [i.severity, i.title, i.category, String(i.affectedCount)])
+        )
+      );
+      lines.push("");
+      lines.push("## Detailed Report Issues");
+      lines.push("");
+      for (const iss of activeIssues) {
+        lines.push(buildReportIssueMarkdown(iss));
+      }
     } else {
-      for (const g of sorted) lines.push(buildFindingMarkdown(g));
+      const sorted = [...ctx.visibleFindingGroups].sort(
+        (a, b) => b.severityRank - a.severityRank || b.affectedCount - a.affectedCount
+      );
+      lines.push("## Detailed Findings");
+      lines.push("");
+      if (sorted.length === 0) {
+        lines.push("_No findings match the current filters._");
+      } else {
+        for (const g of sorted) lines.push(buildFindingMarkdown(g));
+      }
     }
 
     const slug = (meta.title || "tlsview-report")
@@ -1135,6 +1327,267 @@
     document.getElementById("kpi-strip").innerHTML = kpiHtml;
   }
 
+  function renderIssuesView(ctx) {
+    const categories = ["ALL"];
+    const catCounts = { ALL: 0 };
+    for (const iss of ctx.allReportIssues) {
+      if (iss.mutedByNoise) continue;
+      if (!state.showZeroHitIssues && iss.affectedCount === 0) continue;
+      if (!categories.includes(iss.category)) categories.push(iss.category);
+      catCounts[iss.category] = (catCounts[iss.category] || 0) + 1;
+      catCounts.ALL += 1;
+    }
+
+    const catPillsHtml = categories
+      .map(
+        (c) =>
+          `<button type="button" class="filter-pill${
+            state.issueCategory === c ? " active" : ""
+          }" data-issue-cat="${esc(c)}">${c === "ALL" ? "All" : esc(c)} <span>(${
+            catCounts[c] || 0
+          })</span></button>`
+      )
+      .join("");
+
+    const list = ctx.visibleReportIssues;
+    const allExpanded = list.length > 0 && list.every((i) => state.expandedIssues.has(i.id));
+    const visibleSelected = list.filter((i) => state.selectedIssues.has(i.id));
+    const allSelected = list.length > 0 && visibleSelected.length === list.length;
+
+    let umbrellaHtml = "";
+    if (state.issueSubView === "summary" && visibleSelected.length > 0) {
+      const uniqHosts = new Set();
+      visibleSelected.forEach((i) => i.targetKeys.forEach((k) => uniqHosts.add(k)));
+      umbrellaHtml = `
+        <div class="umbrella-bar no-print">
+          <div>
+            <strong>${visibleSelected.length}</strong> report issue${visibleSelected.length === 1 ? "" : "s"} selected
+            · <strong>${uniqHosts.size}</strong> unique affected endpoint${uniqHosts.size === 1 ? "" : "s"}
+          </div>
+          <div class="row-actions">
+            <button type="button" class="btn btn-xs" id="btn-issue-umbrella-hosts">Copy Unique Hosts</button>
+            <button type="button" class="btn btn-xs btn-primary" id="btn-issue-umbrella-md">Copy Selected Issues (MD)</button>
+            <button type="button" class="btn btn-xs btn-ghost" id="btn-issue-umbrella-clear">Clear</button>
+          </div>
+        </div>
+      `;
+    }
+
+    const mutedNote =
+      ctx.mutedReportIssuesCount > 0
+        ? `<span style="font-size:11.5px;color:var(--text-muted)">(${ctx.mutedReportIssuesCount} PKI issue${
+            ctx.mutedReportIssuesCount === 1 ? "" : "s"
+          } muted by <strong>${esc(state.noisePreset)}</strong> noise preset)</span>`
+        : "";
+
+    let bodyContent = "";
+    if (state.issueSubView === "matrix") {
+      const activeIssues = list.filter((i) => i.affectedCount > 0);
+      if (activeIssues.length === 0 || ctx.targetViews.length === 0) {
+        bodyContent = `<div class="empty-state"><strong>No active report issues for matrix</strong>Switch Noise preset to External/Off or clear filters.</div>`;
+      } else {
+        const hdr = [
+          `<th class="matrix-sticky">Target (Host:Port)</th>`,
+          ...activeIssues.map(
+            (i) =>
+              `<th class="matrix-col-vertical" title="${esc(i.title)} (${i.affectedCount} affected)">${esc(
+                i.title
+              )}<div style="color:var(--text-muted);font-weight:500;margin-top:2px">(${i.affectedCount})</div></th>`
+          ),
+        ].join("");
+        const mRows = ctx.targetViews
+          .map((tv) => {
+            const t = tv.target;
+            const byId = new Map((t.reportIssues || []).map((ri) => [ri.id, ri]));
+            const cells = activeIssues
+              .map((iss) => {
+                const hit = byId.get(iss.id);
+                if (!hit) return `<td class="cell-na">—</td>`;
+                const cls =
+                  hit.severity === "CRITICAL" || hit.severity === "HIGH"
+                    ? "cell-bad"
+                    : hit.severity === "MEDIUM"
+                    ? "cell-warn"
+                    : hit.severity === "LOW" || hit.severity === "WARN"
+                    ? "cell-med"
+                    : "cell-na";
+                return `<td class="${cls}" title="${esc(iss.title)}: ${esc(hit.evidence)}">●</td>`;
+              })
+              .join("");
+            return `
+              <tr>
+                <td class="matrix-sticky">
+                  <button type="button" class="target-link" data-open-target="${esc(t.key)}">${esc(t.key)}</button>
+                  ${t.rDNS ? `<div class="finding-id-sub">${esc(t.rDNS)}</div>` : ""}
+                </td>
+                ${cells}
+              </tr>
+            `;
+          })
+          .join("");
+        bodyContent = `
+          <div class="matrix-wrap">
+            <table class="matrix-table">
+              <thead><tr>${hdr}</tr></thead>
+              <tbody>${mRows}</tbody>
+            </table>
+          </div>
+        `;
+      }
+    } else {
+      const totalTargets = Math.max(ctx.targetViews.length, 1);
+      let rowsHtml = "";
+      if (list.length === 0) {
+        rowsHtml = `<tr><td colspan="6"><div class="empty-state"><strong>No report issues match your current filters</strong>Switch Noise preset to External/Off or toggle "Show 0-hit catalog".</div></td></tr>`;
+      } else {
+        for (const iss of list) {
+          const isOpen = state.expandedIssues.has(iss.id);
+          const isChecked = state.selectedIssues.has(iss.id);
+          const pct = Math.round((iss.affectedCount / totalTargets) * 100);
+          const sevBadge =
+            iss.affectedCount === 0
+              ? `<span class="badge badge-OK">0 HITS</span>`
+              : `<span class="badge badge-${esc(iss.severity)}">${esc(iss.severity)}</span>`;
+
+          rowsHtml += `
+            <tr class="clickable-row" data-issue-toggle="${esc(iss.id)}">
+              <td class="chk-cell no-print">
+                <input type="checkbox" class="row-chk" data-select-issue="${esc(iss.id)}"${
+                  isChecked ? " checked" : ""
+                } aria-label="Select ${esc(iss.title)}">
+              </td>
+              <td>
+                <span class="expand-caret${isOpen ? " open" : ""}">▶</span>
+                ${sevBadge}
+              </td>
+              <td>
+                <div class="finding-name">${esc(iss.title)}</div>
+                <div class="finding-id-sub">${esc(
+                  (iss.description || "").slice(0, 125)
+                )}${(iss.description || "").length > 125 ? "…" : ""}</div>
+              </td>
+              <td><span class="tag-cat">${esc(iss.category)}</span></td>
+              <td>
+                <div class="affected-bar-wrap">
+                  <strong>${iss.affectedCount}</strong>
+                  <span style="color:var(--text-muted);font-size:11.5px">(${pct}%)</span>
+                  <div class="affected-bar"><div class="affected-bar-fill sev-${esc(
+                    iss.severity
+                  )}" style="width:${pct}%"></div></div>
+                </div>
+              </td>
+              <td class="no-print">
+                <div class="row-actions">
+                  <button type="button" class="btn btn-xs btn-ghost" data-copy-issue-hosts="${esc(
+                    iss.id
+                  )}" title="Copy newline-separated affected host:port list">Copy Hosts</button>
+                  <button type="button" class="btn btn-xs" data-copy-issue-md="${esc(
+                    iss.id
+                  )}" title="Copy report-ready Title, Description &amp; Affected Endpoints table">Copy Issue MD</button>
+                </div>
+              </td>
+            </tr>
+          `;
+
+          if (isOpen) {
+            const evRows =
+              iss.occurrences.length === 0
+                ? `<tr><td colspan="4" style="text-align:center;color:var(--text-muted);padding:12px">No endpoints affected in the current view.</td></tr>`
+                : iss.occurrences
+                    .map(
+                      (occ) => `
+                        <tr>
+                          <td>
+                            <button type="button" class="target-link" data-open-target="${esc(
+                              occ.target.key
+                            )}">${esc(occ.target.key)}</button>
+                          </td>
+                          <td class="mono" style="color:var(--text-muted)">${esc(occ.target.ip || "—")}</td>
+                          <td class="mono" style="color:var(--text-muted)">${esc(occ.target.rDNS || "—")}</td>
+                          <td class="mono">${esc(occ.evidence)}</td>
+                        </tr>
+                      `
+                    )
+                    .join("");
+
+            rowsHtml += `
+              <tr class="expanded-row">
+                <td colspan="6" style="padding:0">
+                  <div class="expanded-box">
+                    ${iss.description ? `<div class="issue-desc-box">${esc(iss.description)}</div>` : ""}
+                    <table class="evidence-table">
+                      <thead>
+                        <tr>
+                          <th style="width:205px">Endpoint</th>
+                          <th style="width:125px">IP</th>
+                          <th style="width:210px">rDNS</th>
+                          <th>Specific Evidence</th>
+                        </tr>
+                      </thead>
+                      <tbody>${evRows}</tbody>
+                    </table>
+                  </div>
+                </td>
+              </tr>
+            `;
+          }
+        }
+      }
+      bodyContent = `
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th class="chk-cell no-print">
+                  <input type="checkbox" class="row-chk" id="chk-select-all-issues"${
+                    allSelected ? " checked" : ""
+                  } aria-label="Select all visible report issues">
+                </th>
+                <th style="width:125px">Severity</th>
+                <th>Pentest Report Issue</th>
+                <th style="width:140px">Category</th>
+                <th style="width:180px">Affected Targets</th>
+                <th class="no-print" style="width:190px">Actions</th>
+              </tr>
+            </thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>
+        </div>
+      `;
+    }
+
+    const copyKey = state.issueSubView === "matrix" ? "issues-matrix" : "issues";
+    return `
+      <div class="view-toolbar no-print">
+        <div class="pill-group">
+          <div class="subview-toggle">
+            <button type="button" class="subview-btn${state.issueSubView === "summary" ? " active" : ""}" data-issue-subview="summary">Issue Summary</button>
+            <button type="button" class="subview-btn${state.issueSubView === "matrix" ? " active" : ""}" data-issue-subview="matrix">Issue × Target Matrix</button>
+          </div>
+          ${catPillsHtml}
+          ${mutedNote}
+        </div>
+        <div class="pill-group">
+          <label style="display:inline-flex;align-items:center;gap:5px;font-size:11.5px;cursor:pointer;color:var(--text-secondary)">
+            <input type="checkbox" id="chk-zero-hit-issues"${state.showZeroHitIssues ? " checked" : ""}>
+            <span>Show 0-hit catalog</span>
+          </label>
+          ${
+            state.issueSubView === "summary"
+              ? `<button type="button" class="btn btn-xs btn-ghost" data-expand-all="issues">${
+                  allExpanded ? "Collapse All" : "Expand All"
+                }</button>`
+              : ""
+          }
+          <button type="button" class="btn btn-xs btn-ghost" data-copy-table="${copyKey}:md">Copy MD</button>
+          <button type="button" class="btn btn-xs btn-ghost" data-copy-table="${copyKey}:tsv">Copy TSV</button>
+        </div>
+      </div>
+      ${umbrellaHtml}
+      ${bodyContent}
+    `;
+  }
+
   function renderFindingsView(ctx) {
     const sevCounts = {};
     for (const s of SEVERITIES) sevCounts[s] = 0;
@@ -1307,6 +1760,10 @@
           <button type="button" class="btn btn-xs btn-ghost" id="btn-sev-all">All</button>
         </div>
         <div class="pill-group">
+          <label style="display:inline-flex;align-items:center;gap:5px;font-size:11.5px;cursor:pointer;color:var(--text-secondary)">
+            <input type="checkbox" id="chk-hide-cipher-rows"${state.hidePerCipherFindings ? " checked" : ""}>
+            <span>Hide per-cipher rows</span>
+          </label>
           <select id="category-select" class="select-input" aria-label="Filter by category">
             ${catOptions}
           </select>
@@ -1413,7 +1870,10 @@
         rowsHtml += `
           <tr class="clickable-row" data-open-target="${esc(t.key)}">
             <td class="mono"><strong>${esc(t.key)}</strong></td>
-            <td class="mono" style="color:var(--text-secondary)">${esc(t.ip || "—")}</td>
+            <td class="mono" style="color:var(--text-secondary)">
+              <div>${esc(t.ip || "—")}</div>
+              ${t.rDNS ? `<div class="finding-id-sub">${esc(t.rDNS)}</div>` : ""}
+            </td>
             <td><span class="tag-cat">${esc(t.service || "tls")}</span></td>
             <td>
               <span class="grade-pill ${getGradeClass(t.grade)}">${esc(t.grade || "N/A")}</span>${caCapBadge}
@@ -1474,6 +1934,8 @@
     if (c.weakSig) s += 50;
     if (c.expiringSoon) s += 30;
     if (c.selfSigned) s += 15;
+    if (c.missingSan) s += 12;
+    if (c.longValidity) s += 10;
     if (c.wildcard) s += 5;
     if (ce.targets.length > 1) s += 3;
     return s;
@@ -1484,6 +1946,8 @@
       ALL: ctx.certEntries.length,
       EXPIRED: 0,
       EXPIRING: 0,
+      LONG_VALIDITY: 0,
+      MISSING_SAN: 0,
       SELF_SIGNED: 0,
       WEAK_KEY: 0,
       WEAK_SIG: 0,
@@ -1494,6 +1958,8 @@
     for (const ce of ctx.certEntries) {
       if (ce.cert.expired) counts.EXPIRED += 1;
       if (ce.cert.expiringSoon) counts.EXPIRING += 1;
+      if (ce.cert.longValidity) counts.LONG_VALIDITY += 1;
+      if (ce.cert.missingSan) counts.MISSING_SAN += 1;
       if (ce.cert.selfSigned) counts.SELF_SIGNED += 1;
       if (ce.cert.weakKey) counts.WEAK_KEY += 1;
       if (ce.cert.weakSig) counts.WEAK_SIG += 1;
@@ -1505,6 +1971,8 @@
       ["ALL", "All"],
       ["EXPIRED", "Expired"],
       ["EXPIRING", "Expiring < 30d"],
+      ["LONG_VALIDITY", "Long (>398d)"],
+      ["MISSING_SAN", "No SAN"],
       ["SELF_SIGNED", "Self-Signed"],
       ["WEAK_KEY", "Weak Key"],
       ["WEAK_SIG", "Weak Sig"],
@@ -1536,6 +2004,8 @@
         if (c.expiringSoon) flags.push(`<span class="badge badge-HIGH">EXPIRING &lt;30d</span>`);
         if (c.weakKey) flags.push(`<span class="badge badge-HIGH">WEAK KEY</span>`);
         if (c.weakSig) flags.push(`<span class="badge badge-HIGH">WEAK SIG</span>`);
+        if (c.longValidity) flags.push(`<span class="badge badge-LOW">LONG (${c.validityDays || ">398"}d)</span>`);
+        if (c.missingSan) flags.push(`<span class="badge badge-LOW">NO SAN</span>`);
         if (c.selfSigned) flags.push(`<span class="badge badge-MEDIUM">SELF-SIGNED</span>`);
         if (c.wildcard) flags.push(`<span class="badge badge-LOW">WILDCARD</span>`);
         if (ce.targets.length > 1) flags.push(`<span class="badge badge-INFO">SHARED ×${ce.targets.length}</span>`);
@@ -1853,8 +2323,31 @@
             })
             .join("");
 
+    const catMap = new Map(((state.data.meta && state.data.meta.issueCatalog) || []).map((i) => [i.id, i]));
+    const activeTargetIssues = (target.reportIssues || []).filter((ri) => {
+      const meta = catMap.get(ri.id);
+      return !(meta && meta.noiseRule && state.activeNoiseRules.has(meta.noiseRule));
+    });
+    const drawerIssuesHtml =
+      activeTargetIssues.length === 0
+        ? ""
+        : `<div>
+            <h3 class="drawer-section-title">Report Issues (${activeTargetIssues.length})</h3>
+            <div class="pill-group">
+              ${activeTargetIssues
+                .map((ri) => {
+                  const title = (catMap.get(ri.id) || {}).title || ri.id;
+                  return `<span class="badge badge-${esc(ri.severity)}" title="${esc(ri.evidence)}">${esc(
+                    title
+                  )}</span>`;
+                })
+                .join("")}
+            </div>
+          </div>`;
+
     document.getElementById("drawer-body").innerHTML = `
       ${capHtml}
+      ${drawerIssuesHtml}
       <div>
         <h3 class="drawer-section-title">Protocols</h3>
         ${renderProtocolPills(target.protocols)}
@@ -2031,6 +2524,10 @@
     document.getElementById("noise-muted-badge").textContent = `${ctx.totalMuted} muted${presetSuffix}`;
 
     // Update tab badges
+    const issTabEl = document.getElementById("tab-count-issues");
+    if (issTabEl) {
+      issTabEl.textContent = String(ctx.visibleReportIssues.filter((i) => i.affectedCount > 0).length);
+    }
     document.getElementById("tab-count-findings").textContent = String(ctx.visibleFindingGroups.length);
     document.getElementById("tab-count-targets").textContent = String(ctx.targetViews.length);
     document.getElementById("tab-count-certs").textContent = String(ctx.certEntries.length);
@@ -2044,7 +2541,8 @@
     renderKpis(ctx);
 
     const viewEl = document.getElementById("view-container");
-    if (state.view === "findings") viewEl.innerHTML = renderFindingsView(ctx);
+    if (state.view === "issues") viewEl.innerHTML = renderIssuesView(ctx);
+    else if (state.view === "findings") viewEl.innerHTML = renderFindingsView(ctx);
     else if (state.view === "targets") viewEl.innerHTML = renderTargetsView(ctx);
     else if (state.view === "certs") viewEl.innerHTML = renderCertsView(ctx);
     else if (state.view === "matrix") viewEl.innerHTML = renderMatrixView(ctx);
@@ -2216,6 +2714,84 @@
     viewEl.addEventListener("click", (e) => {
       const ctx = window.__tlsviewLastCtx || computeFilteredContext();
 
+      // Report Issues view controls
+      const subBtn = e.target.closest("[data-issue-subview]");
+      if (subBtn) {
+        state.issueSubView = subBtn.dataset.issueSubview;
+        render();
+        return;
+      }
+      const issCat = e.target.closest("[data-issue-cat]");
+      if (issCat) {
+        state.issueCategory = issCat.dataset.issueCat;
+        render();
+        return;
+      }
+      const selIssChk = e.target.closest("[data-select-issue]");
+      if (selIssChk) {
+        e.stopPropagation();
+        const iid = selIssChk.dataset.selectIssue;
+        if (selIssChk.checked) state.selectedIssues.add(iid);
+        else state.selectedIssues.delete(iid);
+        render();
+        return;
+      }
+      if (e.target.closest("#chk-select-all-issues")) {
+        e.stopPropagation();
+        const chk = e.target.closest("#chk-select-all-issues");
+        if (chk.checked) ctx.visibleReportIssues.forEach((i) => state.selectedIssues.add(i.id));
+        else ctx.visibleReportIssues.forEach((i) => state.selectedIssues.delete(i.id));
+        render();
+        return;
+      }
+      if (e.target.closest("#btn-issue-umbrella-hosts")) {
+        const selected = ctx.visibleReportIssues.filter((i) => state.selectedIssues.has(i.id));
+        const uniq = new Set();
+        selected.forEach((i) => i.targetKeys.forEach((k) => uniq.add(k)));
+        copyToClipboard(Array.from(uniq).sort().join("\n"), `Copied ${uniq.size} unique host(s)`);
+        return;
+      }
+      if (e.target.closest("#btn-issue-umbrella-md")) {
+        const selected = ctx.visibleReportIssues.filter((i) => state.selectedIssues.has(i.id));
+        copyToClipboard(
+          buildUmbrellaIssuesMarkdown(selected),
+          `Copied ${selected.length} report issue(s) as Markdown`
+        );
+        return;
+      }
+      if (e.target.closest("#btn-issue-umbrella-clear")) {
+        state.selectedIssues.clear();
+        render();
+        return;
+      }
+      const copyIssHosts = e.target.closest("[data-copy-issue-hosts]");
+      if (copyIssHosts) {
+        e.stopPropagation();
+        const iss = ctx.visibleReportIssues.find((i) => i.id === copyIssHosts.dataset.copyIssueHosts);
+        if (iss) {
+          const hosts = Array.from(iss.targetKeys);
+          copyToClipboard(hosts.join("\n"), `Copied ${hosts.length} host(s)`);
+        }
+        return;
+      }
+      const copyIssMd = e.target.closest("[data-copy-issue-md]");
+      if (copyIssMd) {
+        e.stopPropagation();
+        const iss = ctx.visibleReportIssues.find((i) => i.id === copyIssMd.dataset.copyIssueMd);
+        if (iss) {
+          copyToClipboard(buildReportIssueMarkdown(iss), `Copied "${iss.title}" (MD)`);
+        }
+        return;
+      }
+      const issToggle = e.target.closest("[data-issue-toggle]");
+      if (issToggle) {
+        const iid = issToggle.dataset.issueToggle;
+        if (state.expandedIssues.has(iid)) state.expandedIssues.delete(iid);
+        else state.expandedIssues.add(iid);
+        render();
+        return;
+      }
+
       // Checkbox clicks (stop row expansion)
       const selChk = e.target.closest("[data-select-finding]");
       if (selChk) {
@@ -2262,7 +2838,12 @@
       const expAllBtn = e.target.closest("[data-expand-all]");
       if (expAllBtn) {
         const targetView = expAllBtn.dataset.expandAll;
-        if (targetView === "findings") {
+        if (targetView === "issues") {
+          const list = ctx.visibleReportIssues;
+          const allOpen = list.length > 0 && list.every((i) => state.expandedIssues.has(i.id));
+          if (allOpen) list.forEach((i) => state.expandedIssues.delete(i.id));
+          else list.forEach((i) => state.expandedIssues.add(i.id));
+        } else if (targetView === "findings") {
           const groups = getSortedFindingGroups(ctx);
           const allOpen = groups.length > 0 && groups.every((g) => state.expandedFindings.has(g.groupKey));
           if (allOpen) groups.forEach((g) => state.expandedFindings.delete(g.groupKey));
@@ -2398,6 +2979,12 @@
         render();
       } else if (e.target.id === "chk-matrix-issues") {
         state.matrixIssuesOnly = e.target.checked;
+        render();
+      } else if (e.target.id === "chk-zero-hit-issues") {
+        state.showZeroHitIssues = e.target.checked;
+        render();
+      } else if (e.target.id === "chk-hide-cipher-rows") {
+        state.hidePerCipherFindings = e.target.checked;
         render();
       }
     });

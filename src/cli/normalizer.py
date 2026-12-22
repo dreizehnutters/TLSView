@@ -123,7 +123,15 @@ KEY_BITS_RE = re.compile(r"\b(RSA|EC|ECDSA|DSA|Ed25519|Ed448)\s+(\d+)\s*bits?\b"
 BITS_FALLBACK_RE = re.compile(r"\b(\d{3,5})\s*bits?\b", re.IGNORECASE)
 DATE_RE = re.compile(r"(\d{4}-\d{2}-\d{2})(?:\s+(\d{2}:\d{2}(?::\d{2})?))?")
 EXP_DAYS_RE = re.compile(r"(-?\d+)\s*days?", re.IGNORECASE)
+EXT_LIFE_DAYS_RE = re.compile(r"\b(\d+)\s*(?:>\s*\d+\s*)?days?\b", re.IGNORECASE)
 GRADE_CAP_RE = re.compile(r"^grade_cap_reason(?:_\d+)?$", re.IGNORECASE)
+CIPHER_ROW_RE = re.compile(
+    r"^(SSLv[23]|TLSv1(?:\.[123])?)\s+(x[0-9a-fA-F]+)\s+(\S+)\s+(.*)$"
+)
+KX_BITS_RE = re.compile(r"\b(ECDH|DH|RSA|DSA)\s+(\d+)\b", re.IGNORECASE)
+CIPHER_NAME_TOKEN_RE = re.compile(
+    r"\b(?:TLS_[A-Z0-9_]{6,}|(?:ECDHE|DHE|EDH|ECDH|DH|RSA|ADH|AECDH|PSK|SRP|EXP|NULL)[A-Z0-9_-]*-(?:AES|CHACHA20|CAMELLIA|ARIA|SEED|3DES|DES|RC4|NULL|IDEA|SM4)[A-Z0-9_-]*)\b"
+)
 
 
 @dataclass
@@ -156,6 +164,15 @@ def normalize_service(raw_service: str, port: Optional[int], findings: List[Dict
     specific scans (smtp, ldap, rdp, imap, etc.).
     """
     s = (raw_service or "").strip().lower()
+    # Ignore testssl.sh diagnostic messages like "Couldn't determine service, skipping all HTTP checks"
+    if s and (
+        "couldn't determine" in s
+        or "could not determine" in s
+        or "skipping" in s
+        or len(s) > 32
+    ):
+        s = ""
+
     if s:
         # Handle strings like "STARTTLS SMTP" or "SMTP (STARTTLS)"
         tokens = re.findall(r"[a-z0-9]+", s)
@@ -323,9 +340,16 @@ def _extract_certs(
                 "wildcard": False,
                 "expired": False,
                 "expiringSoon": False,
+                "validityDays": None,
+                "longValidity": False,
+                "missingSan": False,
                 "fingerprint": "",
                 "_expStatusText": "",
                 "_expStatusSev": "",
+                "_extLifeText": "",
+                "_extLifeSev": "",
+                "_sanSev": "",
+                "_sanRaw": "",
                 "_keySev": "",
                 "_sigSev": "",
                 "_trustText": "",
@@ -341,12 +365,15 @@ def _extract_certs(
             bucket["cn"] = val
         elif base_id == "cert_subjectAltName" and val:
             bucket["sans"] = _parse_sans(val)
+            bucket["_sanSev"] = sev
+            bucket["_sanRaw"] = val
         elif base_id in {"cert_caIssuers", "cert_issuer"} and val:
             if base_id == "cert_issuer" or not bucket["issuer"]:
                 bucket["issuer"] = val
         elif base_id == "cert_notBefore" and val:
             m = DATE_RE.search(val)
             bucket["notBefore"] = m.group(1) if m else val
+            bucket["_notBeforeRaw"] = val
         elif base_id == "cert_notAfter" and val:
             m = DATE_RE.search(val)
             bucket["notAfter"] = m.group(1) if m else val
@@ -354,6 +381,9 @@ def _extract_certs(
         elif base_id == "cert_expirationStatus" and val:
             bucket["_expStatusText"] = val
             bucket["_expStatusSev"] = sev
+        elif base_id == "cert_extlifeSpan" and val:
+            bucket["_extLifeText"] = val
+            bucket["_extLifeSev"] = sev
         elif base_id == "cert_keySize" and val:
             bucket["keySize"] = val
             bucket["_keySev"] = sev
@@ -460,11 +490,243 @@ def _extract_certs(
         )
         b["wildcard"] = wildcard
 
+        # Validity lifespan (days) & >398-day long-validity detection
+        dt_before = _parse_not_after_date(b.get("_notBeforeRaw", b["notBefore"]))
+        validity_days: Optional[int] = None
+        if dt_before is not None and dt_after is not None:
+            validity_days = max(0, int((dt_after - dt_before).total_seconds() // 86400))
+        elif b["_extLifeText"]:
+            m_life = EXT_LIFE_DAYS_RE.search(b["_extLifeText"])
+            if m_life:
+                validity_days = int(m_life.group(1))
+        b["validityDays"] = validity_days
+        b["longValidity"] = (
+            SEVERITY_ORDER.get(b["_extLifeSev"], 0) >= SEVERITY_ORDER["MEDIUM"]
+            or (validity_days is not None and validity_days > 398)
+        )
+
+        # Missing SAN detection
+        san_raw_low = b["_sanRaw"].lower()
+        b["missingSan"] = (
+            "no san" in san_raw_low
+            or SEVERITY_ORDER.get(b["_sanSev"], 0) >= SEVERITY_ORDER["MEDIUM"]
+            or (bool(b["_sanRaw"]) and len(b["sans"]) == 0)
+        )
+
         # Clean private helper keys
         clean_cert = {k: v for k, v in b.items() if not k.startswith("_")}
         certs.append(clean_cert)
 
     return certs
+
+
+def _classify_cipher_properties(
+    protocol: str,
+    name: str,
+    kx: str,
+    kx_bits: Optional[int],
+    enc: str,
+    enc_bits: Optional[int],
+    severity: str,
+    hex_code: str = "",
+) -> Dict[str, Any]:
+    """Derive normalized cipher attributes (kx, enc, encBits, mac, pfs)."""
+    up = name.upper()
+
+    # Key exchange & PFS
+    if not kx:
+        if protocol == "TLSv1.3" or up.startswith("TLS_AES_") or up.startswith("TLS_CHACHA20_"):
+            kx = "TLS1.3"
+        elif "ECDHE" in up:
+            kx = "ECDHE"
+        elif "DHE" in up or "EDH" in up:
+            kx = "DHE"
+        elif "ADH" in up or "AECDH" in up or "_ANON_" in up:
+            kx = "ANON"
+        elif "RSA" in up:
+            kx = "RSA"
+
+    is_anon = any(tok in up for tok in ("_ANON_", "ADH-", "AECDH-", "DH_ANON", "ECDH_ANON")) or kx.upper() in {"ANON", "ADH", "AECDH"}
+    if protocol == "TLSv1.3" or up.startswith(("TLS_AES_", "TLS_CHACHA20_")):
+        pfs = True
+    elif is_anon:
+        pfs = False
+    elif "ECDHE" in up or "DHE" in up or "EDH" in up:
+        pfs = True
+    elif kx.upper() in {"ECDHE", "DHE", "EDH"}:
+        pfs = True
+    elif kx.upper() in {"RSA", "STATIC", "PSK"}:
+        pfs = False
+    else:
+        pfs = False
+
+    # Encryption & bit length inference if omitted
+    if not enc:
+        if "3DES" in up or "DES_EDE" in up or "DES-CBC3" in up:
+            enc = "3DES"
+        elif "DES" in up:
+            enc = "DES"
+        elif "RC4" in up:
+            enc = "RC4"
+        elif "CHACHA20" in up:
+            enc = "CHACHA20"
+        elif "CAMELLIA" in up:
+            enc = "Camellia"
+        elif "ARIA" in up:
+            enc = "ARIA"
+        elif "SEED" in up:
+            enc = "SEED"
+        elif "IDEA" in up:
+            enc = "IDEA"
+        elif "NULL" in up:
+            enc = "NULL"
+        elif "AES" in up:
+            if "GCM" in up:
+                enc = "AESGCM"
+            elif "CCM_8" in up or "CCM8" in up:
+                enc = "AESCCM8"
+            elif "CCM" in up:
+                enc = "AESCCM"
+            else:
+                enc = "AES"
+
+    if enc_bits is None:
+        if enc == "NULL" or "WITH_NULL" in up or "-NULL-" in up:
+            enc_bits = 0
+        elif enc == "DES" or "DES40" in up or "EXPORT" in up:
+            enc_bits = 40 if "40" in up else 56
+        elif enc == "3DES":
+            enc_bits = 168
+        elif "256" in up or "CHACHA20" in up:
+            enc_bits = 256
+        elif "128" in up:
+            enc_bits = 128
+
+    # MAC / PRF
+    if any(tok in up for tok in ("GCM", "CCM", "POLY1305")):
+        mac = "AEAD"
+    elif up.endswith("_SHA384") or up.endswith("-SHA384"):
+        mac = "SHA384"
+    elif up.endswith("_SHA256") or up.endswith("-SHA256"):
+        mac = "SHA256"
+    elif up.endswith("_SHA") or up.endswith("-SHA"):
+        mac = "SHA1"
+    elif up.endswith("_MD5") or up.endswith("-MD5"):
+        mac = "MD5"
+    else:
+        mac = ""
+
+    return {
+        "protocol": protocol,
+        "hex": hex_code,
+        "name": name,
+        "kx": kx,
+        "kxBits": kx_bits,
+        "enc": enc,
+        "encBits": enc_bits,
+        "mac": mac,
+        "pfs": pfs,
+        "anon": is_anon,
+        "severity": severity,
+    }
+
+
+def _extract_offered_ciphers(raw_findings: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Extract and deduplicate offered cipher suites from cipher-*, FS_ciphers, and cipherorder_*."""
+    ciphers: List[Dict[str, Any]] = []
+    seen: set[Tuple[str, str]] = set()
+
+    # Pass 1: Detailed per-protocol cipher rows (from -E / -P in serverPreferences & cipherTests)
+    for item in raw_findings:
+        fid = str(item.get("id", "")).strip()
+        if not fid.startswith(("cipher-tls", "cipher-ssl", "cipher_tls", "cipher_ssl")):
+            continue
+        text = str(item.get("finding", "") or "").strip()
+        sev = normalize_severity(item.get("severity"))
+        m = CIPHER_ROW_RE.match(text)
+        if not m:
+            continue
+        proto, hex_code, cname, rest = m.group(1), m.group(2), m.group(3), m.group(4).strip()
+        key = (proto, cname.upper())
+        if key in seen:
+            continue
+        seen.add(key)
+
+        # Parse trailing columns e.g. "ECDH 521   3DES   168", "DH 2048    AES    128", "RSA   DES   56"
+        kx = ""
+        kx_bits: Optional[int] = None
+        enc = ""
+        enc_bits: Optional[int] = None
+
+        m_kx = KX_BITS_RE.search(rest)
+        if m_kx:
+            kx = m_kx.group(1).upper()
+            kx_bits = int(m_kx.group(2))
+            after_kx = rest[m_kx.end():].strip()
+        else:
+            parts = rest.split()
+            if parts:
+                kx = parts[0].upper()
+                after_kx = " ".join(parts[1:])
+            else:
+                after_kx = ""
+
+        tail = after_kx.split()
+        if len(tail) >= 2 and tail[-1].isdigit():
+            enc = tail[0]
+            enc_bits = int(tail[-1])
+        elif len(tail) == 1:
+            if tail[0].isdigit():
+                enc_bits = int(tail[0])
+            else:
+                enc = tail[0]
+
+        ciphers.append(
+            _classify_cipher_properties(
+                protocol=proto,
+                name=cname,
+                kx=kx,
+                kx_bits=kx_bits,
+                enc=enc,
+                enc_bits=enc_bits,
+                severity=sev,
+                hex_code=hex_code,
+            )
+        )
+
+    # Pass 2: Fallback to FS_ciphers / cipherorder_* / BEAST_CBC_TLS1 if no per-cipher rows present
+    if not ciphers:
+        for item in raw_findings:
+            fid = str(item.get("id", "")).strip()
+            text = str(item.get("finding", "") or "").strip()
+            if not text or "not offered" in text.lower():
+                continue
+            if fid in {"FS_ciphers", "BEAST_CBC_TLS1"} or fid.startswith("cipherorder_"):
+                proto = ""
+                if fid.startswith("cipherorder_"):
+                    proto = fid.split("_", 1)[1].replace("_", ".")
+                elif fid == "BEAST_CBC_TLS1":
+                    proto = "TLSv1"
+                sev = normalize_severity(item.get("severity"))
+                for m in CIPHER_NAME_TOKEN_RE.finditer(text):
+                    cname = m.group(0)
+                    key = (proto, cname.upper())
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    ciphers.append(
+                        _classify_cipher_properties(
+                            protocol=proto,
+                            name=cname,
+                            kx="",
+                            kx_bits=None,
+                            enc="",
+                            enc_bits=None,
+                            severity=sev,
+                        )
+                    )
+
+    return ciphers
 
 
 def _dedup_rank(scan: RawTargetScan) -> Tuple[float, int, str]:
@@ -541,6 +803,7 @@ def normalize_scan_results(
         grade: Optional[str] = None
         grade_cap_reasons: List[str] = []
         findings_out: List[Dict[str, Any]] = []
+        seen_cipher_findings: set[Tuple[str, str]] = set()
 
         for item in scan.findings:
             fid = str(item.get("id", "")).strip()
@@ -573,6 +836,13 @@ def normalize_scan_results(
             ):
                 continue
 
+            # Deduplicate identical per-cipher findings emitted in both serverPreferences and cipherTests
+            if base_id.startswith(("cipher-tls", "cipher-ssl", "cipher_tls", "cipher_ssl")):
+                ckey = (fid, finding_text)
+                if ckey in seen_cipher_findings:
+                    continue
+                seen_cipher_findings.add(ckey)
+
             cve_val = str(item.get("cve", "") or "").strip() or None
             cwe_val = str(item.get("cwe", "") or "").strip() or None
 
@@ -591,6 +861,10 @@ def normalize_scan_results(
 
         certs = _extract_certs(scan.findings, ref_time=ref_time)
         primary_cert = certs[0] if certs else None
+        offered_ciphers = _extract_offered_ciphers(scan.findings)
+        rdns_clean = (scan.rdns or "").strip().rstrip(".")
+        if rdns_clean in {"", "--"}:
+            rdns_clean = None
 
         # Detect if grade was capped due to internal CA / trust chain
         grade_capped_by_trust = False
@@ -631,6 +905,7 @@ def normalize_scan_results(
                 "key": key_str,
                 "host": host,
                 "ip": ip,
+                "rDNS": rdns_clean,
                 "port": port,
                 "service": display_service,
                 "sourceFile": scan.source_file,
@@ -640,6 +915,7 @@ def normalize_scan_results(
                 "gradeCappedByInternalTrust": grade_capped_by_trust,
                 "worstSeverity": worst_sev,
                 "protocols": protocols,
+                "offeredCiphers": offered_ciphers,
                 "cert": primary_cert,
                 "certs": certs,
                 "findings": findings_out,

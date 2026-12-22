@@ -64,16 +64,21 @@ def _matches_any_pattern(value: str, patterns: Sequence[str]) -> bool:
     return False
 
 
-def _extract_offered_ciphers(target: Dict[str, Any]) -> List[str]:
-    """Extract offered cipher suite names from testssl.sh findings on a target."""
+def _extract_policy_cipher_names(target: Dict[str, Any]) -> List[str]:
+    """Extract offered cipher suite names from structured offeredCiphers or findings."""
     ciphers: List[str] = []
     seen: Set[str] = set()
+
+    for c in target.get("offeredCiphers") or []:
+        name = str(c.get("name") or "").strip()
+        if name and name.upper() not in seen:
+            seen.add(name.upper())
+            ciphers.append(name)
 
     def _add_from_text(text: str) -> None:
         for rx in (CIPHER_TOKEN_RE, SHORT_CIPHER_RE):
             for m in rx.finditer(text or ""):
                 tok = m.group(0).strip()
-                # Ignore TLS protocol markers like TLS_FALLBACK_SCSV
                 if tok in {"TLS_FALLBACK_SCSV"}:
                     continue
                 if tok.upper() not in seen:
@@ -277,13 +282,26 @@ def apply_policy(payload: Dict[str, Any], policy: Dict[str, Any]) -> Dict[str, A
                 f["policyVerdict"] = "PASS"
                 f["policyNote"] = f"Allowed cipher category under {policy_name}"
 
-        if require_fs and fs_offered is False:
+        non_pfs_ciphers = sorted(
+            {
+                c["name"]
+                for c in (target.get("offeredCiphers") or [])
+                if not c.get("pfs") and not c.get("anon")
+            }
+        )
+        if require_fs and (fs_offered is False or non_pfs_ciphers):
+            if non_pfs_ciphers:
+                preview = ", ".join(non_pfs_ciphers[:8])
+                more = f" (+{len(non_pfs_ciphers) - 8} more)" if len(non_pfs_ciphers) > 8 else ""
+                fs_msg = f"{len(non_pfs_ciphers)} cipher(s) without Forward Secrecy (PFS): {preview}{more}"
+            else:
+                fs_msg = "Forward Secrecy (PFS) is not offered"
             _upsert_policy_finding(
                 findings,
                 finding_id="policy_forward_secrecy",
                 section="ciphers",
-                severity="HIGH",
-                finding_text="Forward Secrecy (PFS) is not offered",
+                severity="HIGH" if fs_offered is False else non_compliant_cipher_sev,
+                finding_text=fs_msg,
                 policy_verdict="FAIL",
                 policy_note=f"PFS required by {policy_name}",
                 cwe="CWE-326",
@@ -291,7 +309,7 @@ def apply_policy(payload: Dict[str, Any], policy: Dict[str, Any]) -> Dict[str, A
             violations += 1
 
         # 3. Offered cipher suite evaluation against allowed list & forbidden patterns
-        offered_ciphers = _extract_offered_ciphers(target)
+        offered_ciphers = _extract_policy_cipher_names(target)
         if offered_ciphers and (allowed_ciphers or forbidden_cipher_pats):
             unapproved: List[str] = []
             for c in offered_ciphers:

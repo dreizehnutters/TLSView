@@ -14,6 +14,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = ROOT / "tests" / "fixtures"
+SYNTHETIC_FIXTURES = sorted(
+    str(p) for p in FIXTURES.iterdir() if p.is_file() and p.suffix.lower() in {".json", ".jsonl"}
+)
 BSI_POLICY = ROOT / "policies" / "bsi-tr-02102-2.json"
 
 if str(ROOT) not in sys.path:
@@ -159,7 +162,7 @@ class TestPolicyEvaluation(unittest.TestCase):
             buf = io.StringIO()
             with redirect_stderr(buf):
                 rc = tlsview.main(
-                    [str(FIXTURES), "--policy", str(BSI_POLICY), "-o", str(out_file)]
+                    [*SYNTHETIC_FIXTURES, "--policy", str(BSI_POLICY), "-o", str(out_file)]
                 )
             self.assertEqual(rc, 0)
             self.assertIn("Policy evaluated:   BSI TR-02102-2", buf.getvalue())
@@ -167,7 +170,7 @@ class TestPolicyEvaluation(unittest.TestCase):
 
             buf_err = io.StringIO()
             with redirect_stderr(buf_err):
-                rc_err = tlsview.main([str(FIXTURES), "--policy", str(Path(td) / "nope.json")])
+                rc_err = tlsview.main([*SYNTHETIC_FIXTURES, "--policy", str(Path(td) / "nope.json")])
             self.assertEqual(rc_err, 2)
             self.assertIn("Policy file does not exist", buf_err.getvalue())
 
@@ -182,7 +185,7 @@ class TestPolicyEvaluation(unittest.TestCase):
                 [
                     sys.executable,
                     str(bundle_path),
-                    str(FIXTURES),
+                    *SYNTHETIC_FIXTURES,
                     "--policy",
                     str(BSI_POLICY),
                     "-o",

@@ -12,6 +12,10 @@ tlsview-report.html
 report.html
 out.html
 
+# Local real-world / client scan datasets (never commit client data)
+tests/fixtures/real/
+real_issues.md
+
 # OS / Editor
 .DS_Store
 Thumbs.db

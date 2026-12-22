@@ -35,6 +35,9 @@ def build_bundle(output_path: Path = DIST_PATH) -> Path:
     policy_src = strip_future_and_relative_imports(
         (SRC_DIR / "cli" / "policy.py").read_text(encoding="utf-8")
     )
+    issues_src = strip_future_and_relative_imports(
+        (SRC_DIR / "cli" / "issues.py").read_text(encoding="utf-8")
+    )
     builder_src = strip_future_and_relative_imports(
         (SRC_DIR / "cli" / "builder.py").read_text(encoding="utf-8")
     )
@@ -83,6 +86,9 @@ EMBEDDED_APP_JS = {app_js!r}
 
 # === policy.py ===
 {policy_src}
+
+# === issues.py ===
+{issues_src}
 
 # === builder.py ===
 {builder_src}

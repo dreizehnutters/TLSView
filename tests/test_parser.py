@@ -16,6 +16,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = ROOT / "tests" / "fixtures"
+SYNTHETIC_FIXTURES = sorted(
+    str(p) for p in FIXTURES.iterdir() if p.is_file() and p.suffix.lower() in {".json", ".jsonl"}
+)
 
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -243,7 +246,7 @@ class TestHtmlBuilderAndCli(unittest.TestCase):
         self.assertIn("\\u003c/script\\u003e", blob)
 
     def test_full_fixtures_directory_html_generation(self) -> None:
-        pr = parse_inputs([str(FIXTURES)])
+        pr = parse_inputs(SYNTHETIC_FIXTURES)
         norm = normalize_scan_results(pr, title="Internal Pentest", reference_time=REF_TIME)
         stats = norm.payload["meta"]["stats"]
         self.assertEqual(stats["filesScanned"], 8)
@@ -272,7 +275,7 @@ class TestHtmlBuilderAndCli(unittest.TestCase):
             out_file = Path(td) / "report.html"
             buf = io.StringIO()
             with redirect_stderr(buf):
-                rc = tlsview.main([str(FIXTURES), "-o", str(out_file), "--title", "CLI Test"])
+                rc = tlsview.main([*SYNTHETIC_FIXTURES, "-o", str(out_file), "--title", "CLI Test"])
             self.assertEqual(rc, 0)
             self.assertTrue(out_file.exists())
             err_text = buf.getvalue()
@@ -283,7 +286,7 @@ class TestHtmlBuilderAndCli(unittest.TestCase):
             # --strict should return exit code 1 because broken fixtures are rejected
             buf_strict = io.StringIO()
             with redirect_stderr(buf_strict):
-                rc_strict = tlsview.main([str(FIXTURES), "-o", str(out_file), "--strict"])
+                rc_strict = tlsview.main([*SYNTHETIC_FIXTURES, "-o", str(out_file), "--strict"])
             self.assertEqual(rc_strict, 1)
 
     def test_client_mode_and_noise_preset_cli(self) -> None:
@@ -293,7 +296,7 @@ class TestHtmlBuilderAndCli(unittest.TestCase):
             with redirect_stderr(buf):
                 rc = tlsview.main(
                     [
-                        str(FIXTURES),
+                        *SYNTHETIC_FIXTURES,
                         "-o",
                         str(out_file),
                         "--client-mode",
@@ -328,7 +331,7 @@ class TestHtmlBuilderAndCli(unittest.TestCase):
             out_html = Path(td) / "bundle_report.html"
             bundle_builder.build_bundle(bundle_path)
             proc = subprocess.run(
-                [sys.executable, str(bundle_path), str(FIXTURES), "-o", str(out_html)],
+                [sys.executable, str(bundle_path), *SYNTHETIC_FIXTURES, "-o", str(out_html)],
                 capture_output=True,
                 text=True,
                 check=False,

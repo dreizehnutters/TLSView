@@ -209,18 +209,26 @@ def _format_target_label(host: str, ip: str, port: Optional[int]) -> str:
     return base
 
 
+PROTOCOL_CHECK_IDS = {"SSLv2", "SSLv3", "TLS1", "TLS1_1", "TLS1_2", "TLS1_3"}
+
+
 def _validate_target(
     target: RawTargetScan, interrupted: bool = False
 ) -> Optional[str]:
     """Validate an extracted target; return rejection reason string or None if valid."""
     fatal_messages: List[str] = []
+    scan_problems: List[str] = []
     interrupted_msg: Optional[str] = "Scan interrupted" if interrupted else None
     valid_tls_count = 0
+    protos_tested = 0
+    protos_offered = 0
+    has_cert_or_cipher = False
 
     for f in target.findings:
         fid = str(f.get("id", "")).strip()
         sev = str(f.get("severity", "")).strip().upper()
         msg = str(f.get("finding", "")).strip()
+        msg_low = msg.lower()
 
         if fid == "scanTime" and _is_interrupted_scantime(msg):
             if interrupted_msg is None:
@@ -229,9 +237,25 @@ def _validate_target(
 
         if sev == "FATAL" or fid == "scanProblem":
             label = f"{sev}: {msg}" if sev == "FATAL" else f"scanProblem: {msg}"
-            if label not in fatal_messages:
-                fatal_messages.append(label)
+            if sev == "FATAL":
+                if label not in fatal_messages:
+                    fatal_messages.append(label)
+            else:
+                if label not in scan_problems:
+                    scan_problems.append(label)
             continue
+
+        if fid in PROTOCOL_CHECK_IDS:
+            protos_tested += 1
+            if "offered" in msg_low and "not offered" not in msg_low:
+                protos_offered += 1
+
+        if (
+            fid.startswith(("cert_commonName", "cert_fingerprint", "cipher-tls", "cipher-ssl"))
+            or (fid == "FS_ciphers" and msg and "not offered" not in msg_low)
+            or (fid.startswith("cipherlist_") and "offered" in msg_low and "not offered" not in msg_low)
+        ):
+            has_cert_or_cipher = True
 
         if fid and fid not in NON_TLS_META_IDS:
             valid_tls_count += 1
@@ -240,12 +264,23 @@ def _validate_target(
     if valid_tls_count == 0:
         if fatal_messages:
             return fatal_messages[0]
+        if scan_problems:
+            return scan_problems[0]
         if interrupted_msg:
             return interrupted_msg
         return "No valid TLS findings in scan output"
 
     if interrupted_msg:
         return interrupted_msg
+
+    # Reject non-TLS / handshake-failed targets where all tested protocols are
+    # 'not offered' and no certificate or offered cipher suite was retrieved.
+    if protos_tested >= 2 and protos_offered == 0 and not has_cert_or_cipher:
+        if fatal_messages:
+            return fatal_messages[0]
+        if scan_problems:
+            return f"No TLS/SSL service detected ({scan_problems[0]})"
+        return "No TLS/SSL service detected (all protocols not offered, no certificate)"
 
     return None
 
@@ -285,6 +320,13 @@ def _extract_pretty_doc(
 
     for entry in scan_results:
         if not isinstance(entry, dict):
+            continue
+
+        # testssl.sh 3.3dev can emit stray non-target finding objects (e.g.
+        # {"id": "DNS_HTTPS_rrecord", ...}) directly inside scanResult[].
+        if "id" in entry and not any(
+            k in entry for k in ("targetHost", "ip", "port", "protocols", "serverDefaults", "ciphers")
+        ):
             continue
 
         raw_target_host = str(entry.get("targetHost", "") or "").strip()
