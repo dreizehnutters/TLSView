@@ -48,18 +48,11 @@ python3 tlsview.py <input_path ...> -o report.html \
 
 ### Examples
 
-```bash
-# Default internal pentest report (testssl.sh native evaluation, internal noise preset)
-# Also works directly on vide.sh's testssl/ folder (automatically skips sibling all.jsonl & .log files)
-python3 tlsview.py tests/fixtures/ -o out.html --title "Internal TLS Assessment"
+> **Full multi-policy walkthrough (BSI, Mozilla, PCI-DSS, `--client-mode`, `--strict`, `vide.sh` handoff, and dashboard screenshot):** see **[EXAMPLES.md](EXAMPLES.md)**.
 
-# External perimeter audit evaluated against BSI TR-02102-2 in client-safe mode
-python3 tlsview.py ./scans/ \
-  --policy policies/bsi-tr-02102-2.json \
-  --noise-preset external \
-  --client-mode \
-  -o client-tls-report.html \
-  --title "BSI TR-02102-2 TLS Assessment"
+```bash
+# Quick report from a directory of testssl.sh JSONs or a vide.sh testssl/ folder
+python3 tlsview.py ./scans/ --policy policies/bsi-tr-02102-2.json --client-mode -o client-tls-report.html
 ```
 
 ## Compliance Policies (`--policy`)
