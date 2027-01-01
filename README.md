@@ -50,6 +50,7 @@ python3 tlsview.py <input_path ...> -o report.html \
 
 ```bash
 # Default internal pentest report (testssl.sh native evaluation, internal noise preset)
+# Also works directly on vide.sh's testssl/ folder (automatically skips sibling all.jsonl & .log files)
 python3 tlsview.py tests/fixtures/ -o out.html --title "Internal TLS Assessment"
 
 # External perimeter audit evaluated against BSI TR-02102-2 in client-safe mode

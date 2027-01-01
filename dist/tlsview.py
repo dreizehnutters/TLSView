@@ -111,15 +111,37 @@ class ParseResult:
 
 
 def discover_input_files(input_paths: Iterable[str]) -> List[Path]:
-    """Collect .json and .jsonl files from file and directory paths."""
+    """Collect .json and .jsonl files from file and directory paths.
+
+    Automatically avoids double-ingesting wrapper directories/globs (such as
+    vide.sh's ``testssl/`` output containing per-host ``*.json`` files alongside
+    ``all.jsonl`` and ``*.log`` files):
+    - Sibling ``all.jsonl`` files are skipped when ``*.json`` files from the
+      same directory are already present.
+    - Sibling ``.log`` files are skipped when expanded alongside ``.json`` or
+      ``.jsonl`` files via a mixed glob (e.g. ``testssl/*``).
+    """
+    raw_list = list(input_paths)
     discovered: List[Path] = []
     seen: set[Path] = set()
 
-    for raw in input_paths:
+    explicit_files: List[Path] = []
+    for raw in raw_list:
         p = Path(raw)
         if not p.exists():
             raise FileNotFoundError(f"Input path does not exist: {raw}")
         if p.is_file():
+            explicit_files.append(p)
+
+    has_explicit_json = any(
+        f.suffix.lower() in {".json", ".jsonl"} for f in explicit_files
+    )
+
+    for raw in raw_list:
+        p = Path(raw)
+        if p.is_file():
+            if has_explicit_json and p.suffix.lower() == ".log":
+                continue
             resolved = p.resolve()
             if resolved not in seen:
                 seen.add(resolved)
@@ -138,6 +160,19 @@ def discover_input_files(input_paths: Iterable[str]) -> List[Path]:
                 if resolved not in seen:
                     seen.add(resolved)
                     discovered.append(child)
+
+    dirs_with_json = {
+        f.resolve().parent for f in discovered if f.suffix.lower() == ".json"
+    }
+    if dirs_with_json:
+        discovered = [
+            f
+            for f in discovered
+            if not (
+                f.name.lower() == "all.jsonl"
+                and f.resolve().parent in dirs_with_json
+            )
+        ]
 
     return discovered
 

@@ -509,6 +509,35 @@ class TestHtmlBuilderAndCli(unittest.TestCase):
                 }
                 self.assertEqual(got_trust_issues, tc["issues"], tc["name"])
 
+    def test_vide_directory_and_mixed_glob_skip_aggregate_all_jsonl_and_logs(self) -> None:
+        sample = (FIXTURES / "pretty_single.json").read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            per_host = d / "app_443.json"
+            all_jsonl = d / "all.jsonl"
+            log_file = d / "app_443.log"
+            per_host.write_text(sample, encoding="utf-8")
+            all_jsonl.write_text(json.dumps(json.loads(sample)) + "\n", encoding="utf-8")
+            log_file.write_text("raw testssl text output\n", encoding="utf-8")
+
+            # 1) Directory input skips sibling all.jsonl (no duplicate target)
+            pr_dir = parse_inputs([str(d)])
+            self.assertEqual(pr_dir.files_scanned, 1)
+            self.assertEqual(len(pr_dir.targets), 1)
+            self.assertEqual(len(pr_dir.rejected), 0)
+
+            # 2) Mixed shell glob (testssl/*) skips both .log and sibling all.jsonl
+            pr_glob = parse_inputs([str(per_host), str(all_jsonl), str(log_file)])
+            self.assertEqual(pr_glob.files_scanned, 1)
+            self.assertEqual(len(pr_glob.targets), 1)
+            self.assertEqual(len(pr_glob.rejected), 0)
+
+            # 3) Explicit all.jsonl alone is still ingested normally
+            pr_only = parse_inputs([str(all_jsonl)])
+            self.assertEqual(pr_only.files_scanned, 1)
+            self.assertEqual(len(pr_only.targets), 1)
+            self.assertEqual(len(pr_only.rejected), 0)
+
 
 if __name__ == "__main__":
     unittest.main()
