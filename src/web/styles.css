@@ -368,17 +368,14 @@ html[data-theme="dark"] .navbar-brand-mark-stroke {
 /* KPI Grid matching NmapView .summary-card */
 .kpi-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(175px, 1fr)) minmax(280px, 1.7fr);
+  grid-template-columns: repeat(4, minmax(190px, 1fr));
   gap: 0.75rem;
   margin-bottom: 0.95rem;
 }
 
-@media (max-width: 1180px) {
+@media (max-width: 960px) {
   .kpi-grid {
     grid-template-columns: repeat(2, 1fr);
-  }
-  .kpi-card-wide {
-    grid-column: 1 / -1;
   }
 }
 
@@ -1261,6 +1258,23 @@ body.report-density-dense .evidence-table td {
   color: var(--report-link);
   border: 1px solid var(--accent-border);
   margin-left: 0.35rem;
+  vertical-align: middle;
+}
+
+.starttls-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.1rem 0.38rem;
+  margin-left: 0.32rem;
+  border-radius: 0.25rem;
+  font-size: 0.65rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  font-family: var(--report-font-mono);
+  background: var(--sev-low-bg);
+  color: var(--sev-low-fg);
+  border: 1px solid var(--sev-low-bd);
   vertical-align: middle;
 }
 

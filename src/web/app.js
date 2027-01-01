@@ -146,32 +146,22 @@
     { id: "TLS1_3", label: "TLS 1.3", tier: "modern" },
   ];
 
-  const GRADE_BUCKETS = [
-    { key: "A", label: "A+/A", color: "#10b981", match: (g) => g && g.startsWith("A") },
-    { key: "B", label: "B", color: "#3b82f6", match: (g) => g && g.startsWith("B") },
-    { key: "C", label: "C", color: "#eab308", match: (g) => g && g.startsWith("C") },
-    { key: "DE", label: "D/E", color: "#f97316", match: (g) => g && (g.startsWith("D") || g.startsWith("E")) },
-    { key: "F", label: "F", color: "#ef4444", match: (g) => g && g.startsWith("F") },
-    { key: "T", label: "T/M", color: "#8b5cf6", match: (g) => g && (g.startsWith("T") || g.startsWith("M")) },
-    { key: "NA", label: "N/A", color: "#94a3b8", match: (g) => !g },
-  ];
-
   const state = {
     data: null,
     view: "issues",
-    issueSubView: "summary", // "summary" | "matrix"
+    issueSubView: "summary", // "summary" | "matrix" | "raw"
     issueCategory: "ALL",
     showZeroHitIssues: false,
     hidePerCipherFindings: true,
     search: "",
     noisePreset: "internal",
     activeNoiseRules: rulesForPreset("internal"),
-    gradeFilter: null,
     kpiFilter: null, // null | "critHigh" | "legacy" | "certIssues" | "policyFail"
     selectedSeverities: new Set(["CRITICAL", "HIGH", "MEDIUM", "LOW", "WARN"]),
     categoryFilter: "ALL",
     findingSort: { col: "severity", dir: "desc" },
     targetSort: { col: "worstSeverity", dir: "desc" },
+    certSubView: "inventory", // "inventory" | "matrix"
     certFilter: "ALL",
     matrixIssuesOnly: false,
     expandedIssues: new Set(),
@@ -256,7 +246,7 @@
       target.rDNS || "",
       String(target.port || ""),
       target.service,
-      target.grade || "",
+      target.starttls ? "starttls" : "",
       target.policyStatus || "",
       state.data.meta && state.data.meta.clientMode ? "" : target.sourceFile || "",
     ];
@@ -299,18 +289,10 @@
     return str.includes(q);
   }
 
-  function getGradeBucket(grade) {
-    for (const b of GRADE_BUCKETS) {
-      if (b.match(grade)) return b.key;
-    }
-    return "NA";
-  }
-
-  function getGradeClass(grade) {
-    if (!grade) return "grade-NA";
-    const c = grade.charAt(0).toUpperCase();
-    if ("ABCDEFTM".includes(c)) return "grade-" + c;
-    return "grade-NA";
+  function renderStarttlsBadge(target) {
+    return target && target.starttls
+      ? `<span class="starttls-badge" title="Opportunistic STARTTLS (${esc(target.service || "tls")})">STARTTLS</span>`
+      : "";
   }
 
   function buildTargetView(target, matchRes) {
@@ -364,12 +346,9 @@
     const allTargets = state.data.targets || [];
     const q = state.search.trim().toLowerCase();
 
-    // Base target views (search + grade filter, BEFORE kpiFilter so KPI cards stay clickable)
+    // Base target views (search filter, BEFORE kpiFilter so KPI cards stay clickable)
     const baseTargetViews = [];
     for (const target of allTargets) {
-      if (state.gradeFilter && getGradeBucket(target.grade) !== state.gradeFilter) {
-        continue;
-      }
       const matchRes = targetMatchesQuery(target, q);
       if (!matchRes) continue;
       baseTargetViews.push(buildTargetView(target, matchRes));
@@ -526,6 +505,17 @@
           a.title.localeCompare(b.title)
       );
 
+    const TRUST_STATUS_RANK = {
+      chain_expired: 7,
+      incomplete_untrusted: 6,
+      chain_incomplete: 5,
+      self_signed: 4,
+      self_signed_ca_in_chain: 3,
+      untrusted_ca: 2,
+      ok: 1,
+      unknown: 0,
+    };
+
     function buildCertEntries(tvs) {
       const certMap = new Map();
       for (const tv of tvs) {
@@ -535,8 +525,24 @@
             : `${(c.cn || "").toLowerCase()}|${(c.issuer || "").toLowerCase()}|${c.notAfter || ""}`;
           let entry = certMap.get(dedupKey);
           if (!entry) {
-            entry = { key: dedupKey, cert: c, targets: [], targetKeys: new Set() };
+            entry = { key: dedupKey, cert: { ...c }, targets: [], targetKeys: new Set() };
             certMap.set(dedupKey, entry);
+          } else {
+            const mc = entry.cert;
+            mc.selfSigned = Boolean(mc.selfSigned || c.selfSigned);
+            mc.selfSignedCaInChain = Boolean(mc.selfSignedCaInChain || c.selfSignedCaInChain);
+            mc.chainIncomplete = Boolean(mc.chainIncomplete || c.chainIncomplete);
+            mc.untrustedCa = Boolean(mc.untrustedCa || c.untrustedCa);
+            mc.chainExpired = Boolean(mc.chainExpired || c.chainExpired);
+            mc.hostnameMismatch = Boolean(mc.hostnameMismatch || c.hostnameMismatch);
+            if ((TRUST_STATUS_RANK[c.trustStatus] || 0) > (TRUST_STATUS_RANK[mc.trustStatus] || 0)) {
+              mc.trustStatus = c.trustStatus;
+              if (c.trustDetail) mc.trustDetail = c.trustDetail;
+            }
+            if (c.hostMatchStatus === "mismatch" || (c.hostMatchStatus === "ok" && mc.hostMatchStatus === "unknown")) {
+              mc.hostMatchStatus = c.hostMatchStatus;
+              if (c.hostMatchDetail) mc.hostMatchDetail = c.hostMatchDetail;
+            }
           }
           if (!entry.targetKeys.has(tv.target.key)) {
             entry.targetKeys.add(tv.target.key);
@@ -778,18 +784,11 @@
     const list = [...ctx.targetViews];
     const { col, dir } = state.targetSort;
     const mult = dir === "asc" ? 1 : -1;
-    const gradeRank = (g) => {
-      if (!g) return 99;
-      const order = ["A+", "A", "A-", "B", "C", "D", "E", "F", "T", "M"];
-      const i = order.indexOf(g);
-      return i === -1 ? 50 : i;
-    };
     list.sort((a, b) => {
       let cmp = 0;
       if (col === "key") cmp = a.target.key.localeCompare(b.target.key);
       else if (col === "ip") cmp = (a.target.ip || "").localeCompare(b.target.ip || "");
       else if (col === "service") cmp = (a.target.service || "").localeCompare(b.target.service || "");
-      else if (col === "grade") cmp = gradeRank(a.target.grade) - gradeRank(b.target.grade);
       else if (col === "policy") cmp = (a.target.policyViolations || 0) - (b.target.policyViolations || 0);
       else if (col === "worstSeverity") cmp = (SEV_RANK[a.worstSeverity] ?? 0) - (SEV_RANK[b.worstSeverity] ?? 0);
       else if (col === "certExpiry") {
@@ -803,14 +802,128 @@
     return list;
   }
 
+  function getCertTrustDisplay(c) {
+    const status = c.trustStatus || (c.selfSigned ? "self_signed" : "unknown");
+    const detail = c.trustDetail || "";
+    const issuerSuffix = c.issuer ? ` (Issuer: ${c.issuer})` : "";
+    if (status === "chain_expired") {
+      return {
+        shortLabel: "CHAIN EXP",
+        badgeLabel: "CHAIN EXPIRED",
+        exportLabel: "CHAIN EXPIRED",
+        cellClass: "cell-bad",
+        badgeClass: "badge-CRITICAL",
+        tooltip: detail || `Expired certificate in chain${issuerSuffix}`,
+      };
+    }
+    if (status === "incomplete_untrusted") {
+      return {
+        shortLabel: "INCOMP + CA",
+        badgeLabel: "INCOMPLETE + UNTRUSTED",
+        exportLabel: "INCOMPLETE + UNTRUSTED CA",
+        cellClass: "cell-bad",
+        badgeClass: "badge-HIGH",
+        tooltip: detail || `Incomplete chain and untrusted CA${issuerSuffix}`,
+      };
+    }
+    if (status === "chain_incomplete") {
+      return {
+        shortLabel: "INCOMPLETE",
+        badgeLabel: "CHAIN INCOMPLETE",
+        exportLabel: "CHAIN INCOMPLETE",
+        cellClass: "cell-warn",
+        badgeClass: "badge-HIGH",
+        tooltip: detail || `Incomplete certificate chain${issuerSuffix}`,
+      };
+    }
+    if (status === "self_signed") {
+      return {
+        shortLabel: "SELF",
+        badgeLabel: "SELF-SIGNED",
+        exportLabel: "SELF-SIGNED",
+        cellClass: "cell-warn",
+        badgeClass: "badge-MEDIUM",
+        tooltip: detail || `Self-signed leaf certificate${issuerSuffix}`,
+      };
+    }
+    if (status === "self_signed_ca_in_chain") {
+      return {
+        shortLabel: "CA IN CHAIN",
+        badgeLabel: "SELF-SIGNED CA",
+        exportLabel: "SELF-SIGNED CA IN CHAIN",
+        cellClass: "cell-warn",
+        badgeClass: "badge-MEDIUM",
+        tooltip: detail || `Self-signed root CA in chain${issuerSuffix}`,
+      };
+    }
+    if (status === "untrusted_ca") {
+      return {
+        shortLabel: "UNTRUSTED",
+        badgeLabel: "UNTRUSTED CA",
+        exportLabel: "UNTRUSTED CA",
+        cellClass: "cell-warn",
+        badgeClass: "badge-MEDIUM",
+        tooltip: detail || `Untrusted CA / root${issuerSuffix}`,
+      };
+    }
+    if (status === "ok") {
+      return {
+        shortLabel: "✓",
+        badgeLabel: "TRUSTED",
+        exportLabel: "OK",
+        cellClass: "cell-ok",
+        badgeClass: "badge-OK",
+        tooltip: detail ? `${detail}${issuerSuffix}` : `Trusted chain${issuerSuffix}`,
+      };
+    }
+    return {
+      shortLabel: "—",
+      badgeLabel: "",
+      exportLabel: "—",
+      cellClass: "cell-na",
+      badgeClass: "badge-INFO",
+      tooltip: detail || "Chain of trust not tested",
+    };
+  }
+
+  function getCertHostMatchDisplay(c) {
+    const status = c.hostMatchStatus || (c.hostnameMismatch ? "mismatch" : "unknown");
+    const detail = c.hostMatchDetail || "";
+    if (status === "mismatch" || c.hostnameMismatch) {
+      return {
+        shortLabel: "MISMATCH",
+        exportLabel: "MISMATCH",
+        cellClass: "cell-warn",
+        tooltip: detail || "Certificate does not match supplied host/URI",
+      };
+    }
+    if (status === "ok") {
+      return {
+        shortLabel: "✓",
+        exportLabel: "OK",
+        cellClass: "cell-ok",
+        tooltip: detail || "Hostname matches certificate",
+      };
+    }
+    return {
+      shortLabel: "—",
+      exportLabel: "—",
+      cellClass: "cell-na",
+      tooltip: detail || "Hostname match not tested",
+    };
+  }
+
   function getFilteredSortedCerts(ctx) {
     const filtered = ctx.certEntries.filter((ce) => {
       const c = ce.cert;
-      if (state.certFilter === "EXPIRED") return c.expired;
+      if (state.certFilter === "EXPIRED") return c.expired || c.chainExpired;
       if (state.certFilter === "EXPIRING") return c.expiringSoon;
       if (state.certFilter === "LONG_VALIDITY") return c.longValidity;
       if (state.certFilter === "MISSING_SAN") return c.missingSan;
       if (state.certFilter === "SELF_SIGNED") return c.selfSigned;
+      if (state.certFilter === "CA_UNTRUSTED") return c.selfSignedCaInChain || c.untrustedCa;
+      if (state.certFilter === "CHAIN_INCOMPLETE") return c.chainIncomplete;
+      if (state.certFilter === "HOST_MISMATCH") return c.hostnameMismatch;
       if (state.certFilter === "WEAK_KEY") return c.weakKey;
       if (state.certFilter === "WEAK_SIG") return c.weakSig;
       if (state.certFilter === "WILDCARD") return c.wildcard;
@@ -882,7 +995,6 @@
         "Host:Port",
         "IP",
         "Service",
-        "Grade",
         ...(hasPolicy ? ["Policy"] : []),
         "Worst Severity",
         "Protocols",
@@ -897,11 +1009,11 @@
           .join(", ") || "—";
         const c = getTargetCerts(t)[0];
         const exp = c ? `${c.notAfter || "—"}${c.daysRemaining != null ? ` (${c.daysRemaining}d)` : ""}` : "—";
+        const svcLabel = t.starttls ? `${t.service || "tls"} (STARTTLS)` : t.service || "tls";
         return [
           t.key,
           t.ip || "—",
-          t.service || "tls",
-          t.grade || "N/A",
+          svcLabel,
           ...(hasPolicy ? [t.policyStatus === "PASS" ? "PASS" : `FAIL (${t.policyViolations || 0})`] : []),
           tv.worstSeverity,
           protos,
@@ -916,10 +1028,17 @@
         const c = ce.cert;
         const flags = [];
         if (c.expired) flags.push("EXPIRED");
+        if (c.chainExpired) flags.push("CHAIN EXPIRED");
         if (c.expiringSoon) flags.push("EXPIRING");
         if (c.weakKey) flags.push("WEAK KEY");
         if (c.weakSig) flags.push("WEAK SIG");
+        if (c.chainIncomplete) flags.push("CHAIN INCOMPLETE");
         if (c.selfSigned) flags.push("SELF-SIGNED");
+        if (c.selfSignedCaInChain) flags.push("SELF-SIGNED CA");
+        if (c.untrustedCa) flags.push("UNTRUSTED CA");
+        if (c.hostnameMismatch) flags.push("HOST MISMATCH");
+        if (c.missingSan) flags.push("NO SAN");
+        if (c.longValidity) flags.push(`LONG (${c.validityDays || ">398"}d)`);
         if (c.wildcard) flags.push("WILDCARD");
         if (ce.targets.length > 1) flags.push(`SHARED x${ce.targets.length}`);
         return [
@@ -932,6 +1051,40 @@
           String(ce.targets.length),
         ];
       });
+    } else if (viewName === "certs-matrix") {
+      const mRows = getFilteredCertMatrixRows(ctx);
+      headers = [
+        "Target",
+        "CN",
+        "Expiry",
+        "Lifespan",
+        "SAN",
+        "Chain Trust",
+        "Host Match",
+        "Key",
+        "Signature",
+        "Wildcard",
+        "Shared",
+      ];
+      rows = mRows.map(({ target, cert, sharedCount }) => [
+        target.key,
+        cert.cn || "(no CN)",
+        cert.expired
+          ? `EXPIRED (${Math.abs(cert.daysRemaining ?? 0)}d ago)`
+          : cert.expiringSoon
+          ? `EXPIRING (${cert.daysRemaining}d)`
+          : cert.daysRemaining != null
+          ? `OK (${cert.daysRemaining}d)`
+          : cert.notAfter || "—",
+        cert.longValidity ? `LONG (${cert.validityDays || ">398"}d)` : cert.validityDays != null ? `OK (${cert.validityDays}d)` : "—",
+        cert.missingSan ? "NO SAN" : (cert.sans || []).length ? `OK (${cert.sans.length})` : "—",
+        getCertTrustDisplay(cert).exportLabel,
+        getCertHostMatchDisplay(cert).exportLabel,
+        cert.weakKey ? `WEAK (${cert.keyType || ""} ${cert.keyBits || ""}b)`.trim() : cert.keyBits ? `${cert.keyType || ""} ${cert.keyBits}b`.trim() : "—",
+        cert.weakSig ? `WEAK (${cert.sigAlgo || "weak"})` : cert.sigAlgo || "OK",
+        cert.wildcard ? "YES" : "—",
+        sharedCount > 1 ? `x${sharedCount}` : "—",
+      ]);
     } else if (viewName === "matrix") {
       const { vulnCols, rows: mRows } = getMatrixData(ctx);
       headers = ["Target", ...PROTO_COLS.map((p) => p.label), ...vulnCols.map((v) => v.label)];
@@ -1045,7 +1198,7 @@
       "ip",
       "port",
       "service",
-      "grade",
+      "starttls",
       "finding_id",
       "base_id",
       "section",
@@ -1061,7 +1214,7 @@
         const f = occ.finding;
         rows.push(
           [
-            t.key, t.host, t.ip, t.port, t.service, t.grade || "",
+            t.key, t.host, t.ip, t.port, t.service, t.starttls ? "yes" : "no",
             f.id, getBaseId(f), f.section, f.severity, f.cve || "", f.cwe || "", f.finding,
           ]
             .map(csvEscape)
@@ -1076,7 +1229,7 @@
   function exportCsvTargets(ctx) {
     const hasPolicy = Boolean(state.data.meta && state.data.meta.policy);
     const header = [
-      "host_port", "host", "ip", "port", "service", "grade", "ca_trust_cap",
+      "host_port", "host", "ip", "port", "service", "starttls",
       ...(hasPolicy ? ["policy_status", "policy_violations"] : []),
       "worst_severity", "protocols", "cert_cn", "cert_not_after", "cert_days_remaining", "active_findings",
     ];
@@ -1088,8 +1241,7 @@
       const cert = getTargetCerts(t)[0] || {};
       rows.push(
         [
-          t.key, t.host, t.ip, t.port, t.service, t.grade || "",
-          t.gradeCappedByInternalTrust ? "yes" : "no",
+          t.key, t.host, t.ip, t.port, t.service, t.starttls ? "yes" : "no",
           ...(hasPolicy ? [t.policyStatus || "", t.policyViolations ?? 0] : []),
           tv.worstSeverity, offered, cert.cn || "", cert.notAfter || "",
           cert.daysRemaining != null ? cert.daysRemaining : "", tv.actionableCount,
@@ -1110,7 +1262,6 @@
           noisePreset: state.noisePreset,
           activeNoiseRules: Array.from(state.activeNoiseRules),
           search: state.search,
-          gradeFilter: state.gradeFilter,
           kpiFilter: state.kpiFilter,
           selectedSeverities: Array.from(state.selectedSeverities),
           categoryFilter: state.categoryFilter,
@@ -1192,12 +1343,9 @@
     let certExpired = 0;
     let certExpiring = 0;
     let certWeak = 0;
-    let caCapCount = 0;
+    let starttlsCount = 0;
     let policyPass = 0;
     let policyFail = 0;
-
-    const gradeCounts = {};
-    for (const b of GRADE_BUCKETS) gradeCounts[b.key] = 0;
 
     for (const tv of baseViews) {
       for (const f of tv.activeFindings) {
@@ -1205,12 +1353,11 @@
         else if (f.severity === "HIGH") highCount += 1;
       }
       if (tv.hasLegacyProto) legacyTargets += 1;
-      if (tv.target.gradeCappedByInternalTrust) caCapCount += 1;
+      if (tv.target.starttls) starttlsCount += 1;
       if (hasPolicy) {
         if (tv.target.policyStatus === "PASS") policyPass += 1;
         else if (tv.target.policyStatus === "FAIL") policyFail += 1;
       }
-      gradeCounts[getGradeBucket(tv.target.grade)] += 1;
     }
 
     for (const ce of ctx.baseCertEntries) {
@@ -1222,35 +1369,6 @@
     const legacyPct = total > 0 ? Math.round((legacyTargets / total) * 100) : 0;
     const critHighTotal = critCount + highCount;
     const certIssueTotal = certExpired + certExpiring;
-
-    const svgWidth = 360;
-    let cursorX = 0;
-    const rects = [];
-    if (total > 0) {
-      for (const b of GRADE_BUCKETS) {
-        const count = gradeCounts[b.key];
-        if (!count) continue;
-        const w = (count / total) * svgWidth;
-        rects.push(
-          `<rect x="${cursorX.toFixed(2)}" y="0" width="${Math.max(w, 2).toFixed(2)}" height="16" fill="${
-            b.color
-          }"><title>${esc(b.label)}: ${count} (${Math.round((count / total) * 100)}%)</title></rect>`
-        );
-        cursorX += w;
-      }
-    } else {
-      rects.push(`<rect x="0" y="0" width="${svgWidth}" height="16" fill="#cbd5e1"></rect>`);
-    }
-
-    const legendHtml = GRADE_BUCKETS.filter((b) => gradeCounts[b.key] > 0 || state.gradeFilter === b.key)
-      .map((b) => {
-        const active = state.gradeFilter === b.key ? " active" : "";
-        return `<span class="grade-legend-item${active}" data-grade-bucket="${esc(b.key)}" title="Click to filter by grade ${esc(b.label)}">
-          <span class="swatch" style="background:${b.color}"></span>
-          <strong>${esc(b.label)}</strong> ${gradeCounts[b.key]}
-        </span>`;
-      })
-      .join("");
 
     const activeTag = (key) => (state.kpiFilter === key ? `<span class="kpi-filter-pill">Filtered</span>` : "");
 
@@ -1272,6 +1390,7 @@
               ? `<span><strong>${policyPass}</strong> pass · <strong>${policyFail}</strong> fail</span>`
               : `<span>${ctx.baseCertEntries.length} unique cert${ctx.baseCertEntries.length === 1 ? "" : "s"}</span>`
           }
+          ${starttlsCount > 0 ? `<span>· <strong>${starttlsCount}</strong> STARTTLS</span>` : ""}
         </div>
       </div>
 
@@ -1303,31 +1422,31 @@
           ${certWeak > 0 ? `<span>· <strong>${certWeak}</strong> weak</span>` : ""}
         </div>
       </div>
-
-      <div class="kpi-card kpi-card-wide">
-        <div class="kpi-label">
-          <span>Grade Distribution</span>
-          ${
-            state.gradeFilter || state.kpiFilter
-              ? `<button class="btn btn-xs btn-ghost" id="btn-clear-kpi" type="button">Clear filter</button>`
-              : caCapCount > 0 && state.activeNoiseRules.has("cert_chain_of_trust")
-              ? `<span style="font-weight:500;text-transform:none;letter-spacing:0">${caCapCount} internal CA trust cap${
-                  caCapCount === 1 ? "" : "s"
-                }</span>`
-              : ""
-          }
-        </div>
-        <svg class="grade-bar-svg" viewBox="0 0 ${svgWidth} 16" preserveAspectRatio="none" role="img" aria-label="Grade distribution bar">
-          ${rects.join("")}
-        </svg>
-        <div class="grade-legend">${legendHtml || '<span class="text-muted">No grades available</span>'}</div>
-      </div>
     `;
 
     document.getElementById("kpi-strip").innerHTML = kpiHtml;
   }
 
   function renderIssuesView(ctx) {
+    const clientMode = Boolean(state.data.meta && state.data.meta.clientMode);
+    if (clientMode && state.issueSubView === "raw") {
+      state.issueSubView = "summary";
+    }
+    const rawSubToggleHtml = clientMode
+      ? ""
+      : `<button type="button" class="subview-btn${state.issueSubView === "raw" ? " active" : ""}" data-issue-subview="raw">Raw testssl (${ctx.visibleFindingGroups.length})</button>`;
+    const subviewToggleHtml = `
+      <div class="subview-toggle">
+        <button type="button" class="subview-btn${state.issueSubView === "summary" ? " active" : ""}" data-issue-subview="summary">Summary</button>
+        <button type="button" class="subview-btn${state.issueSubView === "matrix" ? " active" : ""}" data-issue-subview="matrix">Issue × Target</button>
+        ${rawSubToggleHtml}
+      </div>
+    `;
+
+    if (state.issueSubView === "raw") {
+      return renderFindingsView(ctx, subviewToggleHtml);
+    }
+
     const categories = ["ALL"];
     const catCounts = { ALL: 0 };
     for (const iss of ctx.allReportIssues) {
@@ -1417,7 +1536,7 @@
             return `
               <tr>
                 <td class="matrix-sticky">
-                  <button type="button" class="target-link" data-open-target="${esc(t.key)}">${esc(t.key)}</button>
+                  <button type="button" class="target-link" data-open-target="${esc(t.key)}">${esc(t.key)}</button>${renderStarttlsBadge(t)}
                   ${t.rDNS ? `<div class="finding-id-sub">${esc(t.rDNS)}</div>` : ""}
                 </td>
                 ${cells}
@@ -1500,7 +1619,7 @@
                           <td>
                             <button type="button" class="target-link" data-open-target="${esc(
                               occ.target.key
-                            )}">${esc(occ.target.key)}</button>
+                            )}">${esc(occ.target.key)}</button>${renderStarttlsBadge(occ.target)}
                           </td>
                           <td class="mono" style="color:var(--text-muted)">${esc(occ.target.ip || "—")}</td>
                           <td class="mono" style="color:var(--text-muted)">${esc(occ.target.rDNS || "—")}</td>
@@ -1560,10 +1679,7 @@
     return `
       <div class="view-toolbar no-print">
         <div class="pill-group">
-          <div class="subview-toggle">
-            <button type="button" class="subview-btn${state.issueSubView === "summary" ? " active" : ""}" data-issue-subview="summary">Issue Summary</button>
-            <button type="button" class="subview-btn${state.issueSubView === "matrix" ? " active" : ""}" data-issue-subview="matrix">Issue × Target Matrix</button>
-          </div>
+          ${subviewToggleHtml}
           ${catPillsHtml}
           ${mutedNote}
         </div>
@@ -1588,7 +1704,7 @@
     `;
   }
 
-  function renderFindingsView(ctx) {
+  function renderFindingsView(ctx, subviewToggleHtml = "") {
     const sevCounts = {};
     for (const s of SEVERITIES) sevCounts[s] = 0;
     const categories = new Set();
@@ -1755,6 +1871,7 @@
     return `
       <div class="view-toolbar no-print">
         <div class="pill-group">
+          ${subviewToggleHtml}
           ${sevPillsHtml}
           <button type="button" class="btn btn-xs btn-ghost" id="btn-sev-actionable">Actionable</button>
           <button type="button" class="btn btn-xs btn-ghost" id="btn-sev-all">All</button>
@@ -1845,19 +1962,13 @@
     const sortIcon = (c) =>
       col === c ? `<span class="sort-indicator">${dir === "asc" ? "▲" : "▼"}</span>` : "";
 
-    const colSpan = hasPolicy ? 9 : 8;
+    const colSpan = hasPolicy ? 8 : 7;
     let rowsHtml = "";
     if (list.length === 0) {
       rowsHtml = `<tr><td colspan="${colSpan}"><div class="empty-state"><strong>No targets match your current filters</strong></div></td></tr>`;
     } else {
       for (const tv of list) {
         const t = tv.target;
-        const caCapBadge =
-          t.gradeCappedByInternalTrust && state.activeNoiseRules.has("cert_chain_of_trust")
-            ? `<span class="ca-cap-tag" title="${esc(
-                (t.gradeCapReasons || ["Capped by internal CA trust"]).join(" | ")
-              )}">CA cap</span>`
-            : "";
 
         const policyCell = hasPolicy
           ? `<td>${
@@ -1874,10 +1985,7 @@
               <div>${esc(t.ip || "—")}</div>
               ${t.rDNS ? `<div class="finding-id-sub">${esc(t.rDNS)}</div>` : ""}
             </td>
-            <td><span class="tag-cat">${esc(t.service || "tls")}</span></td>
-            <td>
-              <span class="grade-pill ${getGradeClass(t.grade)}">${esc(t.grade || "N/A")}</span>${caCapBadge}
-            </td>
+            <td><span class="tag-cat">${esc(t.service || "tls")}</span>${renderStarttlsBadge(t)}</td>
             ${policyCell}
             <td><span class="badge badge-${esc(tv.worstSeverity)}">${esc(tv.worstSeverity)}</span></td>
             <td>${renderProtocolPills(t.protocols)}</td>
@@ -1912,7 +2020,6 @@
               <th class="sortable" data-tsort="key">Host:Port${sortIcon("key")}</th>
               <th class="sortable" data-tsort="ip">IP${sortIcon("ip")}</th>
               <th class="sortable" data-tsort="service">Service${sortIcon("service")}</th>
-              <th class="sortable" data-tsort="grade">Grade${sortIcon("grade")}</th>
               ${hasPolicy ? `<th class="sortable" data-tsort="policy">Policy${sortIcon("policy")}</th>` : ""}
               <th class="sortable" data-tsort="worstSeverity">Worst Severity${sortIcon("worstSeverity")}</th>
               <th>Protocols</th>
@@ -1930,15 +2037,58 @@
     const c = ce.cert;
     let s = 0;
     if (c.expired) s += 100;
+    if (c.chainExpired) s += 90;
     if (c.weakKey) s += 50;
     if (c.weakSig) s += 50;
     if (c.expiringSoon) s += 30;
+    if (c.chainIncomplete) s += 25;
+    if (c.untrustedCa) s += 20;
     if (c.selfSigned) s += 15;
+    if (c.selfSignedCaInChain) s += 14;
+    if (c.hostnameMismatch) s += 13;
     if (c.missingSan) s += 12;
     if (c.longValidity) s += 10;
     if (c.wildcard) s += 5;
     if (ce.targets.length > 1) s += 3;
     return s;
+  }
+
+  function getFilteredCertMatrixRows(ctx) {
+    const sharedByCertKey = new Map();
+    for (const ce of ctx.certEntries) {
+      sharedByCertKey.set(ce.key, ce.targets.length);
+    }
+    const rows = [];
+    for (const tv of ctx.targetViews) {
+      const t = tv.target;
+      const certs = getTargetCerts(t);
+      for (const c of certs) {
+        const dedupKey = c.fingerprint
+          ? c.fingerprint.toLowerCase()
+          : `${(c.cn || "").toLowerCase()}|${(c.issuer || "").toLowerCase()}|${c.notAfter || ""}`;
+        const sharedCount = sharedByCertKey.get(dedupKey) || 1;
+        if (state.certFilter === "EXPIRED" && !(c.expired || c.chainExpired)) continue;
+        if (state.certFilter === "EXPIRING" && !c.expiringSoon) continue;
+        if (state.certFilter === "LONG_VALIDITY" && !c.longValidity) continue;
+        if (state.certFilter === "MISSING_SAN" && !c.missingSan) continue;
+        if (state.certFilter === "SELF_SIGNED" && !c.selfSigned) continue;
+        if (state.certFilter === "CA_UNTRUSTED" && !(c.selfSignedCaInChain || c.untrustedCa)) continue;
+        if (state.certFilter === "CHAIN_INCOMPLETE" && !c.chainIncomplete) continue;
+        if (state.certFilter === "HOST_MISMATCH" && !c.hostnameMismatch) continue;
+        if (state.certFilter === "WEAK_KEY" && !c.weakKey) continue;
+        if (state.certFilter === "WEAK_SIG" && !c.weakSig) continue;
+        if (state.certFilter === "WILDCARD" && !c.wildcard) continue;
+        if (state.certFilter === "SHARED" && sharedCount <= 1) continue;
+        rows.push({ target: t, cert: c, sharedCount, multiCert: certs.length > 1 });
+      }
+    }
+    rows.sort(
+      (a, b) =>
+        certFlagScore({ cert: b.cert, targets: { length: b.sharedCount } }) -
+          certFlagScore({ cert: a.cert, targets: { length: a.sharedCount } }) ||
+        a.target.key.localeCompare(b.target.key)
+    );
+    return rows;
   }
 
   function renderCertsView(ctx) {
@@ -1949,6 +2099,9 @@
       LONG_VALIDITY: 0,
       MISSING_SAN: 0,
       SELF_SIGNED: 0,
+      CA_UNTRUSTED: 0,
+      CHAIN_INCOMPLETE: 0,
+      HOST_MISMATCH: 0,
       WEAK_KEY: 0,
       WEAK_SIG: 0,
       WILDCARD: 0,
@@ -1956,11 +2109,14 @@
     };
 
     for (const ce of ctx.certEntries) {
-      if (ce.cert.expired) counts.EXPIRED += 1;
+      if (ce.cert.expired || ce.cert.chainExpired) counts.EXPIRED += 1;
       if (ce.cert.expiringSoon) counts.EXPIRING += 1;
       if (ce.cert.longValidity) counts.LONG_VALIDITY += 1;
       if (ce.cert.missingSan) counts.MISSING_SAN += 1;
       if (ce.cert.selfSigned) counts.SELF_SIGNED += 1;
+      if (ce.cert.selfSignedCaInChain || ce.cert.untrustedCa) counts.CA_UNTRUSTED += 1;
+      if (ce.cert.chainIncomplete) counts.CHAIN_INCOMPLETE += 1;
+      if (ce.cert.hostnameMismatch) counts.HOST_MISMATCH += 1;
       if (ce.cert.weakKey) counts.WEAK_KEY += 1;
       if (ce.cert.weakSig) counts.WEAK_SIG += 1;
       if (ce.cert.wildcard) counts.WILDCARD += 1;
@@ -1971,9 +2127,12 @@
       ["ALL", "All"],
       ["EXPIRED", "Expired"],
       ["EXPIRING", "Expiring < 30d"],
-      ["LONG_VALIDITY", "Long (>398d)"],
-      ["MISSING_SAN", "No SAN"],
       ["SELF_SIGNED", "Self-Signed"],
+      ["CA_UNTRUSTED", "Private/Untrusted CA"],
+      ["CHAIN_INCOMPLETE", "Incomplete Chain"],
+      ["HOST_MISMATCH", "Host Mismatch"],
+      ["MISSING_SAN", "No SAN"],
+      ["LONG_VALIDITY", "Long (>398d)"],
       ["WEAK_KEY", "Weak Key"],
       ["WEAK_SIG", "Weak Sig"],
       ["WILDCARD", "Wildcard"],
@@ -1992,111 +2151,239 @@
     const filtered = getFilteredSortedCerts(ctx);
     const allExpanded = filtered.length > 0 && filtered.every((ce) => state.expandedCerts.has(ce.key));
 
-    let rowsHtml = "";
-    if (filtered.length === 0) {
-      rowsHtml = `<tr><td colspan="6"><div class="empty-state"><strong>No certificates match this filter</strong></div></td></tr>`;
-    } else {
-      for (const ce of filtered) {
-        const c = ce.cert;
-        const isOpen = state.expandedCerts.has(ce.key);
-        const flags = [];
-        if (c.expired) flags.push(`<span class="badge badge-CRITICAL">EXPIRED</span>`);
-        if (c.expiringSoon) flags.push(`<span class="badge badge-HIGH">EXPIRING &lt;30d</span>`);
-        if (c.weakKey) flags.push(`<span class="badge badge-HIGH">WEAK KEY</span>`);
-        if (c.weakSig) flags.push(`<span class="badge badge-HIGH">WEAK SIG</span>`);
-        if (c.longValidity) flags.push(`<span class="badge badge-LOW">LONG (${c.validityDays || ">398"}d)</span>`);
-        if (c.missingSan) flags.push(`<span class="badge badge-LOW">NO SAN</span>`);
-        if (c.selfSigned) flags.push(`<span class="badge badge-MEDIUM">SELF-SIGNED</span>`);
-        if (c.wildcard) flags.push(`<span class="badge badge-LOW">WILDCARD</span>`);
-        if (ce.targets.length > 1) flags.push(`<span class="badge badge-INFO">SHARED ×${ce.targets.length}</span>`);
+    const certSubToggleHtml = `
+      <div class="subview-toggle">
+        <button type="button" class="subview-btn${state.certSubView === "inventory" ? " active" : ""}" data-cert-subview="inventory">Inventory</button>
+        <button type="button" class="subview-btn${state.certSubView === "matrix" ? " active" : ""}" data-cert-subview="matrix">PKI Matrix</button>
+      </div>
+    `;
 
-        const sanCount = (c.sans || []).length;
-        rowsHtml += `
-          <tr class="clickable-row" data-cert-toggle="${esc(ce.key)}">
-            <td>
-              <span class="expand-caret${isOpen ? " open" : ""}">▶</span>
-              <span class="mono"><strong>${esc(c.cn || "(no CN)")}</strong></span>
-              ${sanCount > 0 ? `<div class="finding-id-sub" style="padding-left:18px">${sanCount} SAN${sanCount === 1 ? "" : "s"}</div>` : ""}
-            </td>
-            <td>${esc(c.issuer || "—")}</td>
-            <td>
-              <div>${esc(c.keySize || "—")}</div>
-              <div class="finding-id-sub">${esc(c.sigAlgo || "—")}</div>
-            </td>
-            <td class="mono">
-              ${esc(c.notAfter || "—")}
-              ${
-                c.daysRemaining != null
-                  ? `<div class="finding-id-sub">${
-                      c.daysRemaining < 0 ? `${Math.abs(c.daysRemaining)}d ago` : `${c.daysRemaining}d left`
-                    }</div>`
-                  : ""
-              }
-            </td>
-            <td><div class="pill-group">${flags.join("") || `<span class="badge badge-OK">OK</span>`}</div></td>
-            <td><strong>${ce.targets.length}</strong> target${ce.targets.length === 1 ? "" : "s"}</td>
-          </tr>
-        `;
+    let bodyContent = "";
+    if (state.certSubView === "matrix") {
+      const mRows = getFilteredCertMatrixRows(ctx);
+      let mBodyHtml = "";
+      if (mRows.length === 0) {
+        mBodyHtml = `<tr><td colspan="10"><div class="empty-state"><strong>No certificates match this filter</strong></div></td></tr>`;
+      } else {
+        for (const { target: t, cert: c, sharedCount, multiCert } of mRows) {
+          const certTag = multiCert ? ` <span class="tag-cat">cert#${c.certIndex || 1}</span>` : "";
 
-        if (isOpen) {
-          const targetBtns = ce.targets
-            .map(
-              (t) =>
-                `<button type="button" class="target-link" data-open-target="${esc(t.key)}">${esc(
-                  t.key
-                )}</button>`
-            )
-            .join(" &nbsp;·&nbsp; ");
-          rowsHtml += `
-            <tr class="expanded-row">
-              <td colspan="6" style="padding:0">
-                <div class="expanded-box">
-                  <div class="cert-card" style="margin:0">
-                    <div class="cert-grid">
-                      <div class="cert-k">SANs</div>
-                      <div class="cert-v mono">${(c.sans || []).length ? esc(c.sans.join(", ")) : "—"}</div>
-                      <div class="cert-k">Validity</div>
-                      <div class="cert-v mono">${esc(c.notBefore || "—")} → ${esc(c.notAfter || "—")}</div>
-                      <div class="cert-k">Fingerprint</div>
-                      <div class="cert-v mono">${esc(c.fingerprint || "—")}</div>
-                      <div class="cert-k">Used By (${ce.targets.length})</div>
-                      <div class="cert-v">${targetBtns}</div>
-                    </div>
-                  </div>
-                </div>
+          const expCell = c.expired
+            ? `<td class="cell-bad" title="Expired ${esc(c.notAfter || "")} (${Math.abs(c.daysRemaining ?? 0)}d ago)">EXPIRED</td>`
+            : c.expiringSoon
+            ? `<td class="cell-warn" title="Expires ${esc(c.notAfter || "")} (${c.daysRemaining}d left)">${c.daysRemaining}d</td>`
+            : c.daysRemaining != null
+            ? `<td class="cell-ok" title="Valid until ${esc(c.notAfter || "")} (${c.daysRemaining}d left)">✓ ${c.daysRemaining}d</td>`
+            : `<td class="cell-na">—</td>`;
+
+          const lifeCell = c.longValidity
+            ? `<td class="cell-med" title="${esc(c.notBefore || "")} → ${esc(c.notAfter || "")} (${c.validityDays || ">398"}d)">${c.validityDays || ">398"}d</td>`
+            : c.validityDays != null
+            ? `<td class="cell-ok" title="${esc(c.notBefore || "")} → ${esc(c.notAfter || "")} (${c.validityDays}d)">✓</td>`
+            : `<td class="cell-na">—</td>`;
+
+          const sanList = c.sans || [];
+          const sanCell = c.missingSan
+            ? `<td class="cell-med" title="No Subject Alternative Name (SAN) extension">NO SAN</td>`
+            : sanList.length > 0
+            ? `<td class="cell-ok" title="SANs: ${esc(sanList.join(", "))}">✓ (${sanList.length})</td>`
+            : `<td class="cell-na">—</td>`;
+
+          const trustDisp = getCertTrustDisplay(c);
+          const trustCell = `<td class="${trustDisp.cellClass}" title="${esc(trustDisp.tooltip)}">${esc(trustDisp.shortLabel)}</td>`;
+
+          const hostDisp = getCertHostMatchDisplay(c);
+          const hostCell = `<td class="${hostDisp.cellClass}" title="${esc(hostDisp.tooltip)}">${esc(hostDisp.shortLabel)}</td>`;
+
+          const keyLabel = c.keyBits ? `${c.keyType ? `${c.keyType} ` : ""}${c.keyBits}` : c.keySize || "—";
+          const keyCell = c.weakKey
+            ? `<td class="cell-bad" title="Weak key: ${esc(c.keySize || keyLabel)}">${esc(keyLabel)}</td>`
+            : c.keyBits
+            ? `<td class="cell-ok" title="${esc(c.keySize || keyLabel)}">${esc(keyLabel)}</td>`
+            : `<td class="cell-na">—</td>`;
+
+          const sigCell = c.weakSig
+            ? `<td class="cell-bad" title="Weak signature algorithm: ${esc(c.sigAlgo || "")}">WEAK</td>`
+            : c.sigAlgo
+            ? `<td class="cell-ok" title="${esc(c.sigAlgo)}">✓</td>`
+            : `<td class="cell-na">—</td>`;
+
+          const wildCell = c.wildcard
+            ? `<td class="cell-med" title="Wildcard certificate (${esc(c.cn || "")})">YES</td>`
+            : `<td class="cell-na">—</td>`;
+
+          const sharedCell =
+            sharedCount > 1
+              ? `<td class="cell-med" title="Certificate reused across ${sharedCount} targets">×${sharedCount}</td>`
+              : `<td class="cell-na">—</td>`;
+
+          mBodyHtml += `
+            <tr>
+              <td class="matrix-sticky">
+                <button type="button" class="target-link" data-open-target="${esc(t.key)}">${esc(t.key)}</button>${renderStarttlsBadge(t)}${certTag}
+                <div class="finding-id-sub">${esc(c.cn || "(no CN)")}</div>
               </td>
+              ${expCell}
+              ${lifeCell}
+              ${sanCell}
+              ${trustCell}
+              ${hostCell}
+              ${keyCell}
+              ${sigCell}
+              ${wildCell}
+              ${sharedCell}
             </tr>
           `;
         }
       }
+
+      bodyContent = `
+        <div class="matrix-wrap">
+          <table class="matrix-table">
+            <thead>
+              <tr>
+                <th class="matrix-sticky">Target / Subject CN</th>
+                <th>Expiry</th>
+                <th>Lifespan</th>
+                <th>SAN</th>
+                <th>Chain Trust</th>
+                <th>Host Match</th>
+                <th>Key</th>
+                <th>Signature</th>
+                <th>Wildcard</th>
+                <th>Shared</th>
+              </tr>
+            </thead>
+            <tbody>${mBodyHtml}</tbody>
+          </table>
+        </div>
+      `;
+    } else {
+      let rowsHtml = "";
+      if (filtered.length === 0) {
+        rowsHtml = `<tr><td colspan="6"><div class="empty-state"><strong>No certificates match this filter</strong></div></td></tr>`;
+      } else {
+        for (const ce of filtered) {
+          const c = ce.cert;
+          const isOpen = state.expandedCerts.has(ce.key);
+          const flags = [];
+          if (c.expired) flags.push(`<span class="badge badge-CRITICAL">EXPIRED</span>`);
+          if (c.chainExpired) flags.push(`<span class="badge badge-CRITICAL">CHAIN EXPIRED</span>`);
+          if (c.expiringSoon) flags.push(`<span class="badge badge-HIGH">EXPIRING &lt;30d</span>`);
+          if (c.weakKey) flags.push(`<span class="badge badge-HIGH">WEAK KEY</span>`);
+          if (c.weakSig) flags.push(`<span class="badge badge-HIGH">WEAK SIG</span>`);
+          if (c.chainIncomplete) flags.push(`<span class="badge badge-HIGH">CHAIN INCOMPLETE</span>`);
+          if (c.selfSigned) flags.push(`<span class="badge badge-MEDIUM">SELF-SIGNED</span>`);
+          if (c.selfSignedCaInChain) flags.push(`<span class="badge badge-MEDIUM">SELF-SIGNED CA</span>`);
+          if (c.untrustedCa) flags.push(`<span class="badge badge-MEDIUM">UNTRUSTED CA</span>`);
+          if (c.hostnameMismatch) flags.push(`<span class="badge badge-MEDIUM">HOST MISMATCH</span>`);
+          if (c.longValidity) flags.push(`<span class="badge badge-LOW">LONG (${c.validityDays || ">398"}d)</span>`);
+          if (c.missingSan) flags.push(`<span class="badge badge-LOW">NO SAN</span>`);
+          if (c.wildcard) flags.push(`<span class="badge badge-LOW">WILDCARD</span>`);
+          if (ce.targets.length > 1) flags.push(`<span class="badge badge-INFO">SHARED ×${ce.targets.length}</span>`);
+
+          const sanCount = (c.sans || []).length;
+          rowsHtml += `
+            <tr class="clickable-row" data-cert-toggle="${esc(ce.key)}">
+              <td>
+                <span class="expand-caret${isOpen ? " open" : ""}">▶</span>
+                <span class="mono"><strong>${esc(c.cn || "(no CN)")}</strong></span>
+                ${sanCount > 0 ? `<div class="finding-id-sub" style="padding-left:18px">${sanCount} SAN${sanCount === 1 ? "" : "s"}</div>` : ""}
+              </td>
+              <td>${esc(c.issuer || "—")}</td>
+              <td>
+                <div>${esc(c.keySize || "—")}</div>
+                <div class="finding-id-sub">${esc(c.sigAlgo || "—")}</div>
+              </td>
+              <td class="mono">
+                ${esc(c.notAfter || "—")}
+                ${
+                  c.daysRemaining != null
+                    ? `<div class="finding-id-sub">${
+                        c.daysRemaining < 0 ? `${Math.abs(c.daysRemaining)}d ago` : `${c.daysRemaining}d left`
+                      }</div>`
+                    : ""
+                }
+              </td>
+              <td><div class="pill-group">${flags.join("") || `<span class="badge badge-OK">OK</span>`}</div></td>
+              <td><strong>${ce.targets.length}</strong> target${ce.targets.length === 1 ? "" : "s"}</td>
+            </tr>
+          `;
+
+          if (isOpen) {
+            const targetBtns = ce.targets
+              .map(
+                (t) =>
+                  `<button type="button" class="target-link" data-open-target="${esc(t.key)}">${esc(
+                    t.key
+                  )}</button>${renderStarttlsBadge(t)}`
+              )
+              .join(" &nbsp;·&nbsp; ");
+            rowsHtml += `
+              <tr class="expanded-row">
+                <td colspan="6" style="padding:0">
+                  <div class="expanded-box">
+                    <div class="cert-card" style="margin:0">
+                      <div class="cert-grid">
+                        <div class="cert-k">SANs</div>
+                        <div class="cert-v mono">${(c.sans || []).length ? esc(c.sans.join(", ")) : "—"}</div>
+                        <div class="cert-k">Validity</div>
+                        <div class="cert-v mono">${esc(c.notBefore || "—")} → ${esc(c.notAfter || "—")}</div>
+                        ${c.trustDetail ? `<div class="cert-k">Chain Trust</div><div class="cert-v mono">${esc(c.trustDetail)}</div>` : ""}
+                        ${c.hostMatchDetail ? `<div class="cert-k">Host Match</div><div class="cert-v mono">${esc(c.hostMatchDetail)}</div>` : ""}
+                        <div class="cert-k">Fingerprint</div>
+                        <div class="cert-v mono">${esc(c.fingerprint || "—")}</div>
+                        <div class="cert-k">Used By (${ce.targets.length})</div>
+                        <div class="cert-v">${targetBtns}</div>
+                      </div>
+                    </div>
+                  </div>
+                </td>
+              </tr>
+            `;
+          }
+        }
+      }
+
+      bodyContent = `
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Subject CN</th>
+                <th>Issuer</th>
+                <th>Key / Signature</th>
+                <th style="width:130px">Expiry</th>
+                <th>Flags</th>
+                <th style="width:110px">Used By</th>
+              </tr>
+            </thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>
+        </div>
+      `;
     }
 
+    const certCopyKey = state.certSubView === "matrix" ? "certs-matrix" : "certs";
     return `
       <div class="view-toolbar no-print">
-        <div class="pill-group">${pillsHtml}</div>
         <div class="pill-group">
-          <button type="button" class="btn btn-xs btn-ghost" data-expand-all="certs">${
-            allExpanded ? "Collapse All" : "Expand All"
-          }</button>
-          <button type="button" class="btn btn-xs btn-ghost" data-copy-table="certs:md">Copy MD</button>
-          <button type="button" class="btn btn-xs btn-ghost" data-copy-table="certs:tsv">Copy TSV</button>
+          ${certSubToggleHtml}
+          ${pillsHtml}
+        </div>
+        <div class="pill-group">
+          ${
+            state.certSubView === "inventory"
+              ? `<button type="button" class="btn btn-xs btn-ghost" data-expand-all="certs">${
+                  allExpanded ? "Collapse All" : "Expand All"
+                }</button>`
+              : ""
+          }
+          <button type="button" class="btn btn-xs btn-ghost" data-copy-table="${certCopyKey}:md">Copy MD</button>
+          <button type="button" class="btn btn-xs btn-ghost" data-copy-table="${certCopyKey}:tsv">Copy TSV</button>
         </div>
       </div>
-      <div class="table-wrap">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>Subject CN</th>
-              <th>Issuer</th>
-              <th>Key / Signature</th>
-              <th style="width:130px">Expiry</th>
-              <th>Flags</th>
-              <th style="width:110px">Used By</th>
-            </tr>
-          </thead>
-          <tbody>${rowsHtml}</tbody>
-        </table>
-      </div>
+      ${bodyContent}
     `;
   }
 
@@ -2158,7 +2445,7 @@
         bodyHtml += `
           <tr>
             <td class="matrix-sticky">
-              <button type="button" class="target-link" data-open-target="${esc(t.key)}">${esc(t.key)}</button>
+              <button type="button" class="target-link" data-open-target="${esc(t.key)}">${esc(t.key)}</button>${renderStarttlsBadge(t)}
             </td>
             ${pCells}
             ${vCells}
@@ -2223,13 +2510,10 @@
     document.getElementById("drawer-subtitle").innerHTML = `
       <span class="mono">${esc(target.ip || "—")}</span>
       <span>·</span>
-      <span class="tag-cat">${esc(target.service || "tls")}</span>
-      <span>·</span>
-      <span class="grade-pill ${getGradeClass(target.grade)}">${esc(target.grade || "N/A")}</span>
-      ${target.gradeCappedByInternalTrust ? `<span class="ca-cap-tag">Internal CA cap</span>` : ""}
+      <span class="tag-cat">${esc(target.service || "tls")}</span>${renderStarttlsBadge(target)}
       ${
         target.policyStatus
-          ? `<span class="badge ${target.policyStatus === "PASS" ? "badge-OK" : "badge-CRITICAL"}">Policy ${esc(
+          ? `<span>·</span><span class="badge ${target.policyStatus === "PASS" ? "badge-OK" : "badge-CRITICAL"}">Policy ${esc(
               target.policyStatus
             )}</span>`
           : ""
@@ -2237,11 +2521,6 @@
       ${scanDate ? `<span>· ${esc(scanDate)}</span>` : ""}
       ${!clientMode && target.sourceFile ? `<span class="mono">· ${esc(target.sourceFile)}</span>` : ""}
     `;
-
-    const capHtml =
-      target.gradeCapReasons && target.gradeCapReasons.length
-        ? `<div class="cap-note"><strong>Grade Cap Note:</strong> ${target.gradeCapReasons.map(esc).join(" · ")}</div>`
-        : "";
 
     const certs = getTargetCerts(target);
     const certsHtml =
@@ -2252,10 +2531,16 @@
               const title = certs.length > 1 ? `Certificate #${c.certIndex || idx + 1}` : "Leaf Certificate";
               const flags = [];
               if (c.expired) flags.push(`<span class="badge badge-CRITICAL">EXPIRED</span>`);
+              if (c.chainExpired) flags.push(`<span class="badge badge-CRITICAL">CHAIN EXPIRED</span>`);
               if (c.expiringSoon) flags.push(`<span class="badge badge-HIGH">EXPIRING &lt;30d</span>`);
               if (c.weakKey) flags.push(`<span class="badge badge-HIGH">WEAK KEY</span>`);
               if (c.weakSig) flags.push(`<span class="badge badge-HIGH">WEAK SIG</span>`);
+              if (c.chainIncomplete) flags.push(`<span class="badge badge-HIGH">CHAIN INCOMPLETE</span>`);
               if (c.selfSigned) flags.push(`<span class="badge badge-MEDIUM">SELF-SIGNED</span>`);
+              if (c.selfSignedCaInChain) flags.push(`<span class="badge badge-MEDIUM">SELF-SIGNED CA</span>`);
+              if (c.untrustedCa) flags.push(`<span class="badge badge-MEDIUM">UNTRUSTED CA</span>`);
+              if (c.hostnameMismatch) flags.push(`<span class="badge badge-MEDIUM">HOST MISMATCH</span>`);
+              if (c.missingSan) flags.push(`<span class="badge badge-LOW">NO SAN</span>`);
               if (c.wildcard) flags.push(`<span class="badge badge-LOW">WILDCARD</span>`);
               return `
                 <div class="cert-card">
@@ -2267,6 +2552,8 @@
                     <div class="cert-k">Common Name</div><div class="cert-v mono">${esc(c.cn || "—")}</div>
                     <div class="cert-k">SANs</div><div class="cert-v mono">${(c.sans || []).length ? esc(c.sans.join(", ")) : "—"}</div>
                     <div class="cert-k">Issuer</div><div class="cert-v">${esc(c.issuer || "—")}</div>
+                    ${c.trustDetail ? `<div class="cert-k">Chain Trust</div><div class="cert-v mono">${esc(c.trustDetail)}</div>` : ""}
+                    ${c.hostMatchDetail ? `<div class="cert-k">Host Match</div><div class="cert-v mono">${esc(c.hostMatchDetail)}</div>` : ""}
                     <div class="cert-k">Validity</div><div class="cert-v mono">${esc(c.notBefore || "—")} → ${esc(c.notAfter || "—")}${
                       c.daysRemaining != null ? ` (${c.daysRemaining}d)` : ""
                     }</div>
@@ -2346,7 +2633,6 @@
           </div>`;
 
     document.getElementById("drawer-body").innerHTML = `
-      ${capHtml}
       ${drawerIssuesHtml}
       <div>
         <h3 class="drawer-section-title">Protocols</h3>
@@ -2475,8 +2761,7 @@
   }
 
   const VIEW_TITLES = {
-    issues: "Report Issues",
-    findings: "Raw testssl.sh Findings",
+    issues: "Issues",
     targets: "Target & Socket Inventory",
     certs: "Certificate & PKI Inventory",
     matrix: "Protocol & Vulnerability Matrix",
@@ -2587,9 +2872,10 @@
     if (issTabEl) {
       issTabEl.textContent = String(ctx.visibleReportIssues.filter((i) => i.affectedCount > 0).length);
     }
-    document.getElementById("tab-count-findings").textContent = String(ctx.visibleFindingGroups.length);
-    document.getElementById("tab-count-targets").textContent = String(ctx.targetViews.length);
-    document.getElementById("tab-count-certs").textContent = String(ctx.certEntries.length);
+    const tgtTabEl = document.getElementById("tab-count-targets");
+    if (tgtTabEl) tgtTabEl.textContent = String(ctx.targetViews.length);
+    const certTabEl = document.getElementById("tab-count-certs");
+    if (certTabEl) certTabEl.textContent = String(ctx.certEntries.length);
 
     document.querySelectorAll(".tab-btn").forEach((btn) => {
       const isAct = btn.dataset.view === state.view;
@@ -2599,14 +2885,16 @@
 
     const secTitleEl = document.getElementById("active-section-title");
     if (secTitleEl) {
-      secTitleEl.textContent = VIEW_TITLES[state.view] || "Report";
+      secTitleEl.textContent =
+        state.view === "issues" && state.issueSubView === "raw"
+          ? "Raw testssl.sh Findings"
+          : VIEW_TITLES[state.view] || "Report";
     }
 
     renderKpis(ctx);
 
     const viewEl = document.getElementById("view-container");
     if (state.view === "issues") viewEl.innerHTML = renderIssuesView(ctx);
-    else if (state.view === "findings") viewEl.innerHTML = renderFindingsView(ctx);
     else if (state.view === "targets") viewEl.innerHTML = renderTargetsView(ctx);
     else if (state.view === "certs") viewEl.innerHTML = renderCertsView(ctx);
     else if (state.view === "matrix") viewEl.innerHTML = renderMatrixView(ctx);
@@ -2809,21 +3097,8 @@
       });
     });
 
-    // Interactive KPI strip clicks (KPI filters + grade filter)
+    // Interactive KPI strip clicks
     document.getElementById("kpi-strip").addEventListener("click", (e) => {
-      if (e.target.closest("#btn-clear-kpi")) {
-        state.gradeFilter = null;
-        state.kpiFilter = null;
-        render();
-        return;
-      }
-      const gradeItem = e.target.closest("[data-grade-bucket]");
-      if (gradeItem) {
-        const b = gradeItem.dataset.gradeBucket;
-        state.gradeFilter = state.gradeFilter === b ? null : b;
-        render();
-        return;
-      }
       const kpiCard = e.target.closest("[data-kpi-filter]");
       if (kpiCard) {
         const fk = kpiCard.dataset.kpiFilter;
@@ -3080,7 +3355,13 @@
         return;
       }
 
-      // Cert filter pills & expand
+      // Cert subview toggle, filter pills & expand
+      const certSubBtn = e.target.closest("[data-cert-subview]");
+      if (certSubBtn) {
+        state.certSubView = certSubBtn.dataset.certSubview;
+        render();
+        return;
+      }
       const certFilter = e.target.closest("[data-cert-filter]");
       if (certFilter) {
         state.certFilter = certFilter.dataset.certFilter;
@@ -3140,8 +3421,7 @@
       const lines = [
         `### Target: \`${target.key}\` (${target.ip || "—"})`,
         "",
-        `- **Service:** ${target.service || "tls"}`,
-        `- **Grade:** ${target.grade || "N/A"}${target.gradeCappedByInternalTrust ? " (Internal CA cap)" : ""}`,
+        `- **Service:** ${target.service || "tls"}${target.starttls ? " (STARTTLS)" : ""}`,
         ...(target.policyStatus ? [`- **Policy:** ${target.policyStatus}`] : []),
         `- **Actionable Findings:** ${active.length}`,
         "",

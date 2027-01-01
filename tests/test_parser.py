@@ -55,8 +55,9 @@ class TestParserFormats(unittest.TestCase):
         self.assertEqual(len(targets), 1)
         t = targets[0]
         self.assertEqual(t["key"], "app.corp.local:443")
-        self.assertEqual(t["grade"], "T")
-        self.assertTrue(t["gradeCappedByInternalTrust"])
+        self.assertNotIn("grade", t)
+        self.assertNotIn("gradeCapReasons", t)
+        self.assertFalse(t["starttls"])
         self.assertEqual(len(t["certs"]), 2)
         self.assertEqual(t["certs"][0]["keyType"], "RSA")
         self.assertEqual(t["certs"][0]["keyBits"], 2048)
@@ -80,7 +81,7 @@ class TestParserFormats(unittest.TestCase):
         self.assertIn("mail.corp.local:25/smtp", by_key)
 
         printer = by_key["legacy-printer.corp.local:443"]
-        self.assertEqual(printer["grade"], "F")
+        self.assertNotIn("grade", printer)
         self.assertEqual(printer["worstSeverity"], "CRITICAL")
         self.assertTrue(printer["protocols"]["SSLv2"])
         self.assertTrue(printer["protocols"]["SSLv3"])
@@ -92,6 +93,7 @@ class TestParserFormats(unittest.TestCase):
         mail = by_key["mail.corp.local:25/smtp"]
         self.assertEqual(mail["service"], "smtp")
         self.assertEqual(mail["port"], 25)
+        self.assertTrue(mail["starttls"])
 
     def test_jsonl_multi_stream_and_expiring_cert(self) -> None:
         pr = parse_inputs([str(FIXTURES / "multi_jsonl.jsonl")])
@@ -101,6 +103,7 @@ class TestParserFormats(unittest.TestCase):
         t = norm.payload["targets"][0]
         self.assertEqual(t["key"], "dc01.corp.local:389/ldap")
         self.assertEqual(t["service"], "ldap")
+        self.assertTrue(t["starttls"])
         self.assertTrue(t["cert"]["expiringSoon"])
         self.assertFalse(t["cert"]["expired"])
         self.assertEqual(t["cert"]["daysRemaining"], 19)
@@ -340,6 +343,171 @@ class TestHtmlBuilderAndCli(unittest.TestCase):
             self.assertTrue(out_html.exists())
             self.assertIn("TLSView Summary:", proc.stderr)
             self.assertIn('<script id="tlsview-data" type="application/json">', out_html.read_text(encoding="utf-8"))
+
+    def test_no_san_boilerplate_filtered_and_ui_streamlined(self) -> None:
+        from src.cli.normalizer import _parse_sans
+        from tlsview import main
+
+        for boilerplate in (
+            "No SAN, browsers are complaining",
+            "Providing no SAN is deprecated",
+            "missing (NOT ok) -- Browsers are complaining",
+            "--",
+            "none",
+        ):
+            self.assertEqual(_parse_sans(boilerplate), [], f"Should ignore: {boilerplate}")
+
+        self.assertEqual(
+            _parse_sans("DNS:a.limen.internal, DNS:b.limen.internal"),
+            ["a.limen.internal", "b.limen.internal"],
+        )
+
+        with tempfile.TemporaryDirectory() as td:
+            out_html = Path(td) / "report.html"
+            rc = main([str(FIXTURES / "pretty_multi.json"), "-o", str(out_html)])
+            self.assertEqual(rc, 0)
+            html_text = out_html.read_text(encoding="utf-8")
+            self.assertNotIn("Grade Distribution", html_text)
+            self.assertNotIn('data-view="findings"', html_text)
+            self.assertIn("starttls-badge", html_text)
+            self.assertIn('data-cert-subview="matrix"', html_text)
+
+    def test_all_certificate_trust_relationships_classified(self) -> None:
+        from src.cli.issues import attach_report_issues
+
+        cases = [
+            {
+                "name": "trusted_ok",
+                "chain": ("OK", "Ok"),
+                "host": ("OK", "Ok via SAN"),
+                "expect_status": "ok",
+                "expect_host": "ok",
+                "flags": {},
+                "issues": set(),
+            },
+            {
+                "name": "self_signed_leaf",
+                "chain": ("CRITICAL", "failed (self signed)."),
+                "host": ("HIGH", "certificate does not match supplied URI"),
+                "expect_status": "self_signed",
+                "expect_host": "mismatch",
+                "flags": {"selfSigned": True, "hostnameMismatch": True},
+                "issues": {"cert_untrusted_ca", "cert_wrong_hostname"},
+            },
+            {
+                "name": "self_signed_ca_in_chain",
+                "chain": ("CRITICAL", "failed (self signed CA in chain)."),
+                "host": ("OK", "Ok via SAN"),
+                "expect_status": "self_signed_ca_in_chain",
+                "expect_host": "ok",
+                "flags": {"selfSigned": False, "selfSignedCaInChain": True},
+                "issues": {"cert_untrusted_ca"},
+            },
+            {
+                "name": "chain_incomplete",
+                "chain": ("CRITICAL", "failed (chain incomplete)."),
+                "host": ("OK", "Ok via CN"),
+                "expect_status": "chain_incomplete",
+                "expect_host": "ok",
+                "flags": {"selfSigned": False, "chainIncomplete": True, "untrustedCa": False},
+                "issues": {"cert_incomplete_chain"},
+            },
+            {
+                "name": "untrusted_root",
+                "chain": ("HIGH", "NOT ok (untrusted root)"),
+                "host": ("OK", "Ok via SAN and CN"),
+                "expect_status": "untrusted_ca",
+                "expect_host": "ok",
+                "flags": {"selfSigned": False, "untrustedCa": True},
+                "issues": {"cert_untrusted_ca"},
+            },
+            {
+                "name": "incomplete_and_untrusted",
+                "chain": ("HIGH", "NOT ok (chain incomplete / untrusted internal CA)"),
+                "host": ("OK", "Ok via SAN"),
+                "expect_status": "incomplete_untrusted",
+                "expect_host": "ok",
+                "flags": {"chainIncomplete": True, "untrustedCa": True},
+                "issues": {"cert_incomplete_chain", "cert_untrusted_ca"},
+            },
+            {
+                "name": "chain_expired",
+                "chain": ("CRITICAL", "failed (expired)."),
+                "host": ("OK", "Ok via SAN"),
+                "expect_status": "chain_expired",
+                "expect_host": "ok",
+                "flags": {"chainExpired": True, "selfSigned": False, "untrustedCa": False},
+                "issues": {"cert_expired"},
+            },
+            {
+                "name": "missing_trust_data",
+                "chain": None,
+                "host": None,
+                "expect_status": "unknown",
+                "expect_host": "unknown",
+                "flags": {"selfSigned": False, "chainIncomplete": False, "untrustedCa": False},
+                "issues": set(),
+            },
+        ]
+
+        with tempfile.TemporaryDirectory() as td:
+            for idx, tc in enumerate(cases, start=1):
+                defaults = [
+                    {"id": "cert_commonName", "severity": "OK", "finding": f"{tc['name']}.example.test"},
+                    {"id": "cert_subjectAltName", "severity": "INFO", "finding": f"DNS:{tc['name']}.example.test"},
+                    {"id": "cert_caIssuers", "severity": "INFO", "finding": "Corp Internal CA"},
+                    {"id": "cert_keySize", "severity": "INFO", "finding": "RSA 2048 bits"},
+                    {"id": "cert_signatureAlgorithm", "severity": "INFO", "finding": "SHA256 with RSA"},
+                    {"id": "cert_notBefore", "severity": "INFO", "finding": "2026-01-01 00:00"},
+                    {"id": "cert_notAfter", "severity": "INFO", "finding": "2027-01-01 00:00"},
+                ]
+                if tc["chain"] is not None:
+                    defaults.append({"id": "cert_chain_of_trust", "severity": tc["chain"][0], "finding": tc["chain"][1]})
+                if tc["host"] is not None:
+                    defaults.append({"id": "cert_trust", "severity": tc["host"][0], "finding": tc["host"][1]})
+
+                scan_file = Path(td) / f"case_{idx}_{tc['name']}.json"
+                scan_file.write_text(
+                    json.dumps(
+                        {
+                            "Invocation": f"testssl.sh 10.0.0.{idx}:443",
+                            "startTime": "1792661621",
+                            "scanResult": [
+                                {
+                                    "targetHost": f"10.0.0.{idx}",
+                                    "ip": f"10.0.0.{idx}",
+                                    "port": "443",
+                                    "service": "HTTP",
+                                    "protocols": [
+                                        {"id": "TLS1_2", "severity": "OK", "finding": "offered"},
+                                        {"id": "TLS1_3", "severity": "OK", "finding": "offered"},
+                                    ],
+                                    "serverDefaults": defaults,
+                                }
+                            ],
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+
+                pr = parse_inputs([str(scan_file)])
+                norm = normalize_scan_results(pr, reference_time=REF_TIME)
+                attach_report_issues(norm.payload)
+
+                target = norm.payload["targets"][0]
+                cert = target["certs"][0]
+                self.assertEqual(cert["trustStatus"], tc["expect_status"], tc["name"])
+                self.assertEqual(cert["hostMatchStatus"], tc["expect_host"], tc["name"])
+                for fk, fv in tc["flags"].items():
+                    self.assertEqual(cert[fk], fv, f"{tc['name']}: {fk}")
+
+                got_trust_issues = {
+                    i["id"]
+                    for i in target["reportIssues"]
+                    if i["id"]
+                    in {"cert_untrusted_ca", "cert_incomplete_chain", "cert_wrong_hostname", "cert_expired"}
+                }
+                self.assertEqual(got_trust_issues, tc["issues"], tc["name"])
 
 
 if __name__ == "__main__":

@@ -217,6 +217,22 @@ class TestRealWorldQuirksAndReportIssues(unittest.TestCase):
         total_issues = sum(len(t["reportIssues"]) for t in norm.payload["targets"])
         self.assertGreater(total_issues, 150)
 
+        # Verify distinct trust relationships across real-world fixtures
+        statuses = {
+            c["trustStatus"]
+            for t in norm.payload["targets"]
+            for c in t.get("certs", [])
+        }
+        self.assertIn("self_signed", statuses)
+        self.assertIn("self_signed_ca_in_chain", statuses)
+        self.assertIn("chain_incomplete", statuses)
+        # Ensure self_signed_ca_in_chain is never conflated with leaf selfSigned
+        for t in norm.payload["targets"]:
+            for c in t.get("certs", []):
+                if c["trustStatus"] == "self_signed_ca_in_chain":
+                    self.assertFalse(c["selfSigned"])
+                    self.assertTrue(c["selfSignedCaInChain"])
+
 
 if __name__ == "__main__":
     unittest.main()

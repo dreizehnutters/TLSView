@@ -60,6 +60,25 @@ STARTTLS_SERVICES = {
     "sips",
 }
 
+OPPORTUNISTIC_STARTTLS_SERVICES = {
+    "smtp",
+    "pop3",
+    "imap",
+    "ftp",
+    "xmpp",
+    "ldap",
+    "irc",
+    "lmtp",
+    "nntp",
+    "postgres",
+    "postgresql",
+    "mysql",
+    "mssql",
+    "telnet",
+    "sieve",
+    "sip",
+}
+
 HTTP_PORTS = {443, 8443, 4443, 9443, 8080, 8000, 80}
 
 # Finding IDs that are purely structural/rating metadata (not individual TLS findings)
@@ -290,13 +309,20 @@ def _parse_not_after_date(val: str) -> Optional[_dt.datetime]:
 def _parse_sans(val: str) -> List[str]:
     if not val:
         return []
+    # Filter out non-hostname boilerplate emitted by testssl.sh when a cert has no SANs
+    lowered = val.strip().lower()
+    if (
+        lowered in {"--", "none", "n/a"}
+        or "no san" in lowered
+        or "no subject" in lowered
+        or "not present" in lowered
+        or "browsers are complaining" in lowered
+        or ("missing" in lowered and ("san" in lowered or "not ok" in lowered))
+    ):
+        return []
     # Remove testssl.sh helper prefixes like "DNS:" or trailing notes
     cleaned = re.sub(r"\bDNS:", "", val)
     parts = [p.strip().strip(",") for p in re.split(r"[\s,;]+", cleaned) if p.strip()]
-    # Filter out obvious non-hostname boilerplate if testssl says "No SAN" or "--"
-    lowered = val.strip().lower()
-    if lowered in {"--", "none", "n/a"} or "no subject" in lowered or "not present" in lowered:
-        return []
     seen: set[str] = set()
     out: List[str] = []
     for p in parts:
@@ -335,6 +361,15 @@ def _extract_certs(
                 "keyType": "",
                 "sigAlgo": "",
                 "selfSigned": False,
+                "selfSignedCaInChain": False,
+                "chainIncomplete": False,
+                "untrustedCa": False,
+                "chainExpired": False,
+                "hostnameMismatch": False,
+                "trustStatus": "unknown",
+                "trustDetail": "",
+                "hostMatchStatus": "unknown",
+                "hostMatchDetail": "",
                 "weakKey": False,
                 "weakSig": False,
                 "wildcard": False,
@@ -352,7 +387,10 @@ def _extract_certs(
                 "_sanRaw": "",
                 "_keySev": "",
                 "_sigSev": "",
-                "_trustText": "",
+                "_chainText": "",
+                "_chainSev": "",
+                "_hostTrustText": "",
+                "_hostTrustSev": "",
             },
         )
 
@@ -396,8 +434,14 @@ def _extract_certs(
         elif base_id == "cert_fingerprintSHA1" and val and not bucket["fingerprint"]:
             fp = val.replace(":", "").replace(" ", "").lower()
             bucket["fingerprint"] = f"sha1:{fp}" if not fp.startswith("sha1:") else fp
-        elif base_id in {"cert_trust", "cert_chain_of_trust"} and val:
-            bucket["_trustText"] = f"{bucket['_trustText']} {val}".strip()
+        elif base_id == "cert_chain_of_trust" and val:
+            bucket["_chainText"] = f"{bucket['_chainText']}; {val}".strip("; ") if bucket["_chainText"] else val
+            if SEVERITY_ORDER.get(sev, 0) > SEVERITY_ORDER.get(bucket["_chainSev"], 0):
+                bucket["_chainSev"] = sev
+        elif base_id == "cert_trust" and val:
+            bucket["_hostTrustText"] = f"{bucket['_hostTrustText']}; {val}".strip("; ") if bucket["_hostTrustText"] else val
+            if SEVERITY_ORDER.get(sev, 0) > SEVERITY_ORDER.get(bucket["_hostTrustSev"], 0):
+                bucket["_hostTrustSev"] = sev
 
     certs: List[Dict[str, Any]] = []
     for idx in sorted(buckets.keys()):
@@ -474,13 +518,101 @@ def _extract_certs(
             weak_sig = True
         b["weakSig"] = weak_sig
 
-        # Self-signed detection
-        trust_lower = b["_trustText"].lower()
-        self_signed = "self-signed" in trust_lower or "self signed" in trust_lower
-        if not self_signed and b["cn"] and b["issuer"] and b["cn"].lower() == b["issuer"].lower():
-            if "not ok" in trust_lower or "untrusted" in trust_lower:
-                self_signed = True
+        # Certificate chain trust & hostname match classification
+        chain_raw = b["_chainText"].strip()
+        chain_lower = chain_raw.lower()
+        chain_sev = b["_chainSev"]
+        host_raw = b["_hostTrustText"].strip()
+        host_lower = host_raw.lower()
+        host_sev = b["_hostTrustSev"]
+
+        self_signed_ca_in_chain = (
+            "self signed ca in chain" in chain_lower
+            or "self-signed ca in chain" in chain_lower
+            or "self signed ca in chain" in host_lower
+            or "self-signed ca in chain" in host_lower
+        )
+        chain_no_ca_phrase = re.sub(r"self[- ]signed\s+ca\s+in\s+chain", "", chain_lower)
+        host_no_ca_phrase = re.sub(r"self[- ]signed\s+ca\s+in\s+chain", "", host_lower)
+        self_signed = (
+            "self-signed" in chain_no_ca_phrase
+            or "self signed" in chain_no_ca_phrase
+            or "self-signed" in host_no_ca_phrase
+            or "self signed" in host_no_ca_phrase
+        )
+        if (
+            not self_signed
+            and not self_signed_ca_in_chain
+            and b["cn"]
+            and b["issuer"]
+            and b["cn"].lower() == b["issuer"].lower()
+            and any(tok in f"{chain_lower} {host_lower}" for tok in ("not ok", "failed", "untrusted"))
+        ):
+            self_signed = True
+
+        chain_incomplete = "chain incomplete" in chain_lower or "incomplete" in chain_lower
+        chain_expired = (
+            ("expired" in chain_lower and "not expired" not in chain_lower)
+            or "not yet valid" in chain_lower
+        )
+        explicit_untrusted_ca = any(
+            tok in chain_lower
+            for tok in (
+                "untrusted",
+                "not trusted",
+                "unknown ca",
+                "unable to get local issuer",
+                "unable to verify",
+            )
+        )
+        chain_actionable = SEVERITY_ORDER.get(chain_sev, 0) >= SEVERITY_ORDER["LOW"] or any(
+            tok in chain_lower for tok in ("not ok", "failed")
+        )
+        untrusted_ca = explicit_untrusted_ca or (
+            chain_actionable
+            and not self_signed
+            and not self_signed_ca_in_chain
+            and not chain_incomplete
+            and not chain_expired
+        )
+
+        if chain_expired:
+            trust_status = "chain_expired"
+        elif chain_incomplete and (untrusted_ca or self_signed_ca_in_chain):
+            trust_status = "incomplete_untrusted"
+        elif chain_incomplete:
+            trust_status = "chain_incomplete"
+        elif self_signed:
+            trust_status = "self_signed"
+        elif self_signed_ca_in_chain:
+            trust_status = "self_signed_ca_in_chain"
+        elif untrusted_ca:
+            trust_status = "untrusted_ca"
+        elif chain_raw and (chain_sev == "OK" or chain_lower.startswith(("ok", "passed"))):
+            trust_status = "ok"
+        else:
+            trust_status = "unknown"
+
+        hostname_mismatch = any(
+            tok in host_lower for tok in ("does not match", "mismatch", "wrong host")
+        )
+        if hostname_mismatch:
+            host_match_status = "mismatch"
+        elif host_raw and (host_sev == "OK" or host_lower.startswith("ok")):
+            host_match_status = "ok"
+        else:
+            host_match_status = "unknown"
+
         b["selfSigned"] = self_signed
+        b["selfSignedCaInChain"] = self_signed_ca_in_chain
+        b["chainIncomplete"] = chain_incomplete
+        b["untrustedCa"] = untrusted_ca
+        b["chainExpired"] = chain_expired
+        b["hostnameMismatch"] = hostname_mismatch
+        b["trustStatus"] = trust_status
+        b["trustDetail"] = chain_raw or (host_raw if (self_signed or self_signed_ca_in_chain) else "")
+        b["hostMatchStatus"] = host_match_status
+        b["hostMatchDetail"] = host_raw
 
         # Wildcard detection
         wildcard = (
@@ -800,10 +932,9 @@ def normalize_scan_results(
         key_str, host, ip, port, display_service, scan = winner
 
         protocols: Dict[str, Optional[bool]] = {p: None for p in PROTOCOL_IDS}
-        grade: Optional[str] = None
-        grade_cap_reasons: List[str] = []
         findings_out: List[Dict[str, Any]] = []
         seen_cipher_findings: set[Tuple[str, str]] = set()
+        saw_starttls_hint = "starttls" in (scan.service or "").lower()
 
         for item in scan.findings:
             fid = str(item.get("id", "")).strip()
@@ -819,14 +950,13 @@ def normalize_scan_results(
             if base_id in protocols:
                 protocols[base_id] = _parse_protocol_offered(finding_text)
 
-            # Extract rating metadata
-            if base_id == "overall_grade":
-                if finding_text:
-                    grade = finding_text
-                continue
-            if GRADE_CAP_RE.match(base_id):
-                if finding_text:
-                    grade_cap_reasons.append(finding_text)
+            if "starttls" in finding_text.lower() and (
+                base_id == "service" or GRADE_CAP_RE.match(base_id) or base_id.startswith("pre_")
+            ):
+                saw_starttls_hint = True
+
+            # Strip testssl.sh rating/grade metadata (TLSView relies on severities & policies)
+            if base_id == "overall_grade" or GRADE_CAP_RE.match(base_id):
                 continue
             if (
                 base_id in EXCLUDED_FINDING_IDS
@@ -866,26 +996,7 @@ def normalize_scan_results(
         if rdns_clean in {"", "--"}:
             rdns_clean = None
 
-        # Detect if grade was capped due to internal CA / trust chain
-        grade_capped_by_trust = False
-        if grade and grade.upper() == "T":
-            grade_capped_by_trust = True
-        else:
-            for reason in grade_cap_reasons:
-                rl = reason.lower()
-                if any(
-                    kw in rl
-                    for kw in (
-                        "not trusted",
-                        "chain of trust",
-                        "self signed",
-                        "self-signed",
-                        "untrusted",
-                        "capped to t",
-                    )
-                ):
-                    grade_capped_by_trust = True
-                    break
+        is_starttls = saw_starttls_hint or (display_service in OPPORTUNISTIC_STARTTLS_SERVICES)
 
         # Compute raw worst severity across all findings on this target
         worst_sev = "OK"
@@ -908,11 +1019,9 @@ def normalize_scan_results(
                 "rDNS": rdns_clean,
                 "port": port,
                 "service": display_service,
+                "starttls": is_starttls,
                 "sourceFile": scan.source_file,
                 "scanTime": effective_scan_time,
-                "grade": grade,
-                "gradeCapReasons": grade_cap_reasons,
-                "gradeCappedByInternalTrust": grade_capped_by_trust,
                 "worstSeverity": worst_sev,
                 "protocols": protocols,
                 "offeredCiphers": offered_ciphers,

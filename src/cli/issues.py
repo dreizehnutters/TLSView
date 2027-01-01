@@ -717,10 +717,27 @@ def evaluate_target_issues(
         low = txt.lower()
         if not _is_actionable_finding(f):
             continue
-        if "chain incomplete" in low or "incomplete" in low:
-            if txt not in incomplete_msgs:
-                incomplete_msgs.append(txt)
-        elif any(kw in low for kw in ("self signed", "self-signed", "untrusted", "not trusted", "failed")):
+        is_incomplete = "chain incomplete" in low or "incomplete" in low
+        is_explicit_untrusted = any(
+            kw in low
+            for kw in (
+                "self signed",
+                "self-signed",
+                "untrusted",
+                "not trusted",
+                "unknown ca",
+                "unable to get local issuer",
+                "unable to verify",
+            )
+        )
+        is_expired_only = (
+            ("expired" in low and "not expired" not in low) or "not yet valid" in low
+        )
+        if is_incomplete and txt not in incomplete_msgs:
+            incomplete_msgs.append(txt)
+        if is_explicit_untrusted or (
+            not is_incomplete and not is_expired_only and ("failed" in low or "not ok" in low)
+        ):
             if txt not in untrusted_msgs:
                 untrusted_msgs.append(txt)
     if untrusted_msgs:
@@ -728,13 +745,17 @@ def evaluate_target_issues(
     if incomplete_msgs:
         add_issue("cert_incomplete_chain", "; ".join(incomplete_msgs))
 
-    # 19. Certificate is no Longer Valid (expired)
-    expired_certs = [c for c in certs if c.get("expired")]
+    # 19. Certificate is no Longer Valid (expired leaf or expired cert in chain)
+    expired_certs = [c for c in certs if c.get("expired") or c.get("chainExpired")]
     if expired_certs:
         parts = []
         for c in expired_certs:
-            days = f" ({abs(c['daysRemaining'])}d ago)" if c.get("daysRemaining") is not None else ""
-            parts.append(f"CN={c.get('cn') or '?'} expired {c.get('notAfter') or ''}{days}".strip())
+            if c.get("expired"):
+                days = f" ({abs(c['daysRemaining'])}d ago)" if c.get("daysRemaining") is not None else ""
+                parts.append(f"CN={c.get('cn') or '?'} expired {c.get('notAfter') or ''}{days}".strip())
+            else:
+                detail = c.get("trustDetail") or "expired certificate in chain"
+                parts.append(f"CN={c.get('cn') or '?'}: {detail}")
         add_issue("cert_expired", "; ".join(parts))
 
     # 20. Certificate Key is too Short
