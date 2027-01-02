@@ -85,6 +85,8 @@ Report written to: /path/to/tls-pci-client.html
 
 ![TLSView BSI TR-02102-2 client-safe compliance dashboard](docs/tlsview-bsi-client.png)
 
+![TLSView Protocol and Vulnerability Matrix view](docs/tlsview-bsi-matrix.png)
+
 ---
 
 ## 3. Direct Handoff from `nex tls` and `vide.sh -el`
